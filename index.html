@@ -73,7 +73,10 @@
   <section class="screen" id="screen-shift">
     <header class="head">
       <h1 class="banner" id="shift-title">OFF SHIFT</h1>
-      <button class="btn-ghost" id="end-shift" hidden>END SHIFT</button>
+      <div class="shift-ctl" id="shift-ctl" hidden>
+        <button class="btn-ctl" id="pause-shift" aria-label="Pause shift"></button>
+        <button class="btn-ctl stop" id="end-shift" aria-label="End shift"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg></button>
+      </div>
     </header>
 
     <div class="panel stats3">

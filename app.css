@@ -96,6 +96,17 @@ b { font-family: var(--disp); font-weight: 700; font-variant-numeric: tabular-nu
   background: rgba(18, 10, 24, .85); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px;
 }
 .btn-ghost.arm { background: var(--bad); color: #1a0718; border-color: var(--bad); }
+.shift-ctl { display: flex; gap: 8px; }
+.btn-ctl {
+  width: 50px; height: 50px; display: grid; place-items: center; border-radius: 10px;
+  background: rgba(18, 10, 24, .88); border: 1px solid var(--line); color: var(--text);
+  font-family: var(--disp); font-weight: 800; font-size: 16px; letter-spacing: .05em;
+}
+.btn-ctl svg { width: 24px; height: 24px; }
+.btn-ctl:active { filter: brightness(1.3); }
+.btn-ctl.resume { background: linear-gradient(180deg, #ff6dbb, #ff2f9a); border-color: transparent; color: #1a0718; box-shadow: 0 0 18px rgba(255, 63, 164, .6); }
+.btn-ctl.arm { width: auto; padding: 0 16px; background: var(--bad); border-color: var(--bad); color: #1a0718; box-shadow: 0 0 16px rgba(255, 90, 90, .5); }
+.shift-ctl:has(.arm) #pause-shift { display: none; }
 .btn-dark {
   flex: 1; font-family: var(--disp); font-weight: 700; font-size: 17px; letter-spacing: .06em;
   background: #2a1836; border: 1px solid var(--line); border-radius: 10px; min-height: 48px; padding: 0 14px;

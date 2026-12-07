@@ -1,7 +1,7 @@
 'use strict';
 /* Delivery Tracker — all data lives in localStorage on this device. Money is stored in pence. */
 
-const VERSION = '1.6.1';
+const VERSION = '1.7.0';
 const KEY = 'deliveryTracker.v1';
 const DAY = 86400000;
 // Gauge positions used by versions before 1.6, kept so old saved data still loads.
@@ -87,6 +87,8 @@ function duration(ms, live) {
 const timeOf = (ts) => new Date(ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 const dateOf = (ts) => new Date(ts).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 const activeShift = () => state.shifts.find((s) => !s.end) || null;
+// Time actually worked: paused stretches are left out. `paused` is the total paused so far, `pausedAt` is set while paused.
+const worked = (s) => (s.end || s.pausedAt || Date.now()) - s.start - (s.paused || 0);
 const shiftTotal = (s) => s.deliveries.reduce((a, d) => a + d.amount, 0);
 const refNow = () => { const a = activeShift(); return a ? a.start : Date.now(); };
 function shiftsOfDay(key) { return state.shifts.filter((s) => dayKey(s.start) === key); }
@@ -97,9 +99,9 @@ const weekBanked = (ws) => sum(shiftsOfWeek(ws).filter((s) => s.end), shiftTotal
 
 /* two-tap confirm for destructive buttons */
 function arm(btn, label, fn) {
-  if (btn.classList.contains('arm')) { btn.classList.remove('arm'); clearTimeout(btn._t); btn.textContent = btn._label; fn(); return; }
-  btn._label = btn.textContent; btn.textContent = label; btn.classList.add('arm');
-  btn._t = setTimeout(() => { btn.classList.remove('arm'); btn.textContent = btn._label; }, 3000);
+  if (btn.classList.contains('arm')) { btn.classList.remove('arm'); clearTimeout(btn._t); btn.innerHTML = btn._label; fn(); return; }
+  btn._label = btn.innerHTML; btn.textContent = label; btn.classList.add('arm');
+  btn._t = setTimeout(() => { btn.classList.remove('arm'); btn.innerHTML = btn._label; }, 3000);
 }
 
 function setGoal(prefix, panel, value, goal) {
@@ -118,6 +120,8 @@ const ADD_SOUND = { url: 'sounds/add.wav', gain: 3.5, skip: 0.04 };   // quiet f
 const SOUNDS = {
   add: ADD_SOUND, goal: ADD_SOUND, total: ADD_SOUND,
   nav: { url: 'sounds/nav.mp3', gain: 1, skip: 0.22 },                // 0.22s of silence before the click
+  confirm: { url: 'sounds/confirm.mp3', gain: 1, skip: 0.07 },        // starting or confirming something
+  end: { url: 'sounds/end.mp3', gain: 1, skip: 0.11 },                // stopping, pausing, Done
 };
 let actx = null; const buffers = {};
 function audioInit() {
@@ -163,14 +167,20 @@ function pressKey(k) {
 }
 function renderTimer() {
   const a = activeShift();
-  $('st-time').textContent = a ? duration(Date.now() - a.start, true) : '0m';
+  $('st-time').textContent = a ? duration(worked(a), true) : '0m';
 }
 function renderShift() {
   const a = activeShift();
   app.classList.toggle('on-shift', !!a);
-  $('shift-title').textContent = a ? 'ON SHIFT' : 'OFF SHIFT';
-  $('shift-title').classList.toggle('live', !!a);
-  $('end-shift').hidden = !a;
+  const paused = !!(a && a.pausedAt);
+  $('shift-title').textContent = a ? (paused ? 'PAUSED' : 'ON SHIFT') : 'OFF SHIFT';
+  $('shift-title').classList.toggle('live', !!a && !paused);
+  $('shift-ctl').hidden = !a;
+  const pb = $('pause-shift');
+  pb.classList.toggle('resume', paused);
+  pb.setAttribute('aria-label', paused ? 'Resume shift' : 'Pause shift');
+  pb.innerHTML = paused ? '<svg viewBox="0 0 24 24"><path d="M7 4.5v15a1 1 0 0 0 1.500.900l12.500-7.500a1 1 0 0 0 0-1.800L8.500 3.600A1 1 0 0 0 7 4.500z" fill="currentColor"/></svg>'
+    : '<svg viewBox="0 0 24 24"><rect x="5" y="4" width="5" height="16" rx="1.500" fill="currentColor"/><rect x="14" y="4" width="5" height="16" rx="1.500" fill="currentColor"/></svg>';
   renderTimer();
   const today = sum(shiftsOfDay(dayKey(refNow())), shiftTotal);
   $('st-today').textContent = money(today);
@@ -218,6 +228,7 @@ $('undo-last').onclick = () => { const a = activeShift(); if (a && a.deliveries.
 $('start-shift').onclick = () => {
   if (activeShift()) return;
   state.shifts.push({ id: uid(), start: Date.now(), end: null, deliveries: [] });
+  play('confirm');
   entry = ''; save(); renderAll();
 };
 $('st-today-btn').onclick = () => { renderTodayList(); $('sheet-today').hidden = false; };
@@ -225,12 +236,20 @@ $('sheet-today').addEventListener('click', (e) => { if (e.target.id === 'sheet-t
 
 /* ---------------- end of shift ---------------- */
 let raf = 0;
-$('end-shift').onclick = (e) => arm(e.currentTarget, 'TAP TO CONFIRM', endShift);
+$('pause-shift').onclick = () => {
+  const a = activeShift(); if (!a) return;
+  if (a.pausedAt) { a.paused = (a.paused || 0) + (Date.now() - a.pausedAt); a.pausedAt = null; play('confirm'); }
+  else { a.pausedAt = Date.now(); play('end'); }
+  save(); renderShift();
+};
+$('end-shift').onclick = (e) => { play(e.currentTarget.classList.contains('arm') ? 'confirm' : 'end'); arm(e.currentTarget, 'END SHIFT?', endShift); };
 function endShift() {
   const a = activeShift(); if (!a) return;
   const ws = weekStartOf(a.start), from = weekBanked(ws), earned = shiftTotal(a), goal = state.settings.weeklyGoal;
-  a.end = Date.now(); save();
-  $('end-time').textContent = duration(a.end - a.start);
+  a.end = Date.now();
+  if (a.pausedAt) { a.paused = (a.paused || 0) + (a.end - a.pausedAt); a.pausedAt = null; }
+  save();
+  $('end-time').textContent = duration(worked(a));
   $('end-count').textContent = a.deliveries.length;
   $('end-shift-fig').textContent = money(earned);
   const fig = $('end-week-fig'), panel = $('end-goal');
@@ -253,7 +272,7 @@ function endShift() {
   };
   raf = requestAnimationFrame(step);
 }
-$('end-done').onclick = () => { cancelAnimationFrame(raf); $('shift-end').hidden = true; renderAll(); };
+$('end-done').onclick = () => { play('end'); cancelAnimationFrame(raf); $('shift-end').hidden = true; renderAll(); };
 
 /* ---------------- weekly ---------------- */
 let weekOffset = 0;
@@ -279,7 +298,7 @@ function renderWeekly() {
     '<small>' + DAYNAMES[new Date(d.ts).getDay()].toUpperCase() + '</small></div>').join('');
 
   const now = Date.now();
-  const ms = sum(shifts, (s) => (s.end || now) - s.start), count = sum(shifts, (s) => s.deliveries.length);
+  const ms = sum(shifts, worked), count = sum(shifts, (s) => s.deliveries.length);
   const best = days.reduce((a, d) => (d.total > a.total ? d : a), { total: 0 });
   const dailyOD = sum(days, (d) => Math.max(0, d.total - d.goal));
   const tiles = [
@@ -384,7 +403,7 @@ $('add-fuel').onclick = () => {
   err.hidden = true;
   if (!amount) { err.textContent = 'Enter what the fill-up cost.'; err.hidden = false; return; }
   state.fuel.push({ id: uid(), ts: Date.now(), amount, before: state.level });
-  state.level = 1; save();
+  state.level = 1; save(); play('confirm');
   $('fuel-amount').value = ''; $('fuel-amount').blur();
   renderAll();
 };
@@ -420,7 +439,7 @@ $('add-food').onclick = () => {
   const amount = parseMoney($('food-amount').value), err = $('food-err');
   err.hidden = true;
   if (!amount) { err.textContent = 'Enter the amount spent.'; err.hidden = false; return; }
-  state.food.push({ id: uid(), ts: Date.now(), amount, kind: foodKind }); save();
+  state.food.push({ id: uid(), ts: Date.now(), amount, kind: foodKind }); save(); play('confirm');
   $('food-amount').value = ''; $('food-amount').blur();
   renderAll();
 };
