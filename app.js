@@ -1,7 +1,7 @@
 'use strict';
 /* Delivery Tracker — all data lives in localStorage on this device. Money is stored in pence. */
 
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const KEY = 'deliveryTracker.v1';
 const DAY = 86400000;
 const LEVELS = [
@@ -36,10 +36,11 @@ function fixSettings(s) {
   if (nums7(s.split)) s.dayGoals = distribute(W, s.split);   // older versions stored percentages in `split`
   else if (!ok) s.dayGoals = distribute(W, WEEK7);
   delete s.split; delete s.dailyGoal;
+  s.sound = s.sound !== false;
   return s;
 }
 function blank() {
-  return { v: 1, settings: { weeklyGoal: 75000, weekStart: 1, dayGoals: distribute(750, WEEK7) }, shifts: [], fuel: [], level: null };
+  return { v: 1, settings: { weeklyGoal: 75000, weekStart: 1, sound: true, dayGoals: distribute(750, WEEK7) }, shifts: [], fuel: [], level: null };
 }
 function normalise(d) {
   const b = blank();
@@ -111,6 +112,34 @@ function setGoal(prefix, panel, value, goal) {
   panel.classList.toggle('over', over);
 }
 
+/* ---------------- sounds ---------------- */
+// Which file plays for each moment. 'key' (keypad tap) and 'count' (count-up tick) have no sound yet.
+const SOUNDS = { add: 'sounds/add.wav', goal: 'sounds/add.wav', total: 'sounds/add.wav' };
+const SOUND_GAIN = 3.5, SOUND_SKIP = 0.04;   // the supplied file is quiet and starts with 40ms of silence
+let actx = null; const buffers = {};
+function audioInit() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (actx || !AC) return;
+  // 'ambient' lets sounds mix with music or sat-nav instead of pausing them, and obeys the silent switch.
+  try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch (e) { /* older iOS */ }
+  actx = new AC();
+  [...new Set(Object.values(SOUNDS))].forEach((url) => {
+    fetch(url).then((r) => r.arrayBuffer()).then((data) => actx.decodeAudioData(data, (b) => { buffers[url] = b; }, () => {})).catch(() => {});
+  });
+}
+function audioWake() { audioInit(); if (actx && actx.state !== 'running') actx.resume().catch(() => {}); }
+function play(name) {
+  const b = buffers[SOUNDS[name]];
+  if (!state.settings.sound || !actx || !b) return;
+  audioWake();
+  const src = actx.createBufferSource(), gain = actx.createGain();
+  src.buffer = b; gain.gain.value = SOUND_GAIN;
+  src.connect(gain); gain.connect(actx.destination);
+  src.start(0, SOUND_SKIP);
+}
+document.addEventListener('pointerdown', audioInit, { once: true });
+document.addEventListener('click', audioWake, true);
+
 /* ---------------- shift screen ---------------- */
 let entry = '';
 function renderEntry() {
@@ -175,7 +204,9 @@ $('key-back').onclick = () => { entry = entry.slice(0, -1); renderEntry(); };
 $('add-delivery').onclick = () => {
   const a = activeShift(), amt = parseMoney(entry);
   if (!a || !amt) return;
+  const dg = dayGoal(a.start), before = sum(shiftsOfDay(dayKey(a.start)), shiftTotal);
   a.deliveries.push({ id: uid(), ts: Date.now(), amount: amt });
+  play(dg > 0 && before < dg && before + amt >= dg ? 'goal' : 'add');
   entry = ''; save(); renderShift();
 };
 $('undo-last').onclick = () => { const a = activeShift(); if (a && a.deliveries.pop()) { save(); renderShift(); } };
@@ -213,7 +244,7 @@ function endShift() {
   const step = (t) => {
     const k = dur ? Math.min(1, Math.max(0, (t - t0) / dur)) : 1;
     paint(from + earned * (1 - Math.pow(1 - k, 3)));   // ease-out lerp
-    if (k < 1) raf = requestAnimationFrame(step); else { void fig.offsetWidth; fig.classList.add('pop'); }
+    if (k < 1) raf = requestAnimationFrame(step); else { void fig.offsetWidth; fig.classList.add('pop'); if (earned) play('total'); }
   };
   raf = requestAnimationFrame(step);
 }
@@ -357,6 +388,7 @@ document.querySelector('.tabs').addEventListener('click', (e) => {
 function renderSettings() {
   $('set-weekly').value = (state.settings.weeklyGoal / 100).toFixed(0);
   $('set-weekstart').innerHTML = [1, 2, 3, 4, 5, 6, 0].map((d) => '<option value="' + d + '"' + (d === state.settings.weekStart ? ' selected' : '') + '>' + DAYFULL[d] + '</option>').join('');
+  $('set-sound').value = state.settings.sound ? 'on' : 'off';
   renderSplit();
   $('version').textContent = 'Delivery Tracker ' + VERSION;
   if (!$('backup-msg').textContent) $('backup-msg').textContent = backupAge();
@@ -410,6 +442,7 @@ $('set-weekly').onchange = (e) => {
   state.settings.dayGoals = distribute(W, state.settings.dayGoals); state.settings.weeklyGoal = W * 100;
   pins.clear(); save(); renderAll();
 };
+$('set-sound').onchange = (e) => { state.settings.sound = e.target.value === 'on'; save(); play('add'); };
 $('set-weekstart').onchange = (e) => { state.settings.weekStart = +e.target.value; weekOffset = 0; save(); renderAll(); };
 const BK = 'deliveryTracker.lastBackup';
 function backupAge() {

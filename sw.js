@@ -1,6 +1,6 @@
 // Offline support: serve the saved copy straight away, refresh it in the background.
-const CACHE = 'delivery-tracker-v7';
-const FILES = ['./', 'index.html', 'app.css', 'app.js', 'bg.svg', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
+const CACHE = 'delivery-tracker-v8';
+const FILES = ['./', 'index.html', 'app.css', 'app.js', 'bg.svg', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'sounds/add.wav'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
