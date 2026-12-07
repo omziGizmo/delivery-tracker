@@ -1,7 +1,7 @@
 'use strict';
 /* Delivery Tracker — all data lives in localStorage on this device. Money is stored in pence. */
 
-const VERSION = '1.2.3';
+const VERSION = '1.3.0';
 const KEY = 'deliveryTracker.v1';
 const DAY = 86400000;
 const LEVELS = [
@@ -18,18 +18,35 @@ const $ = (id) => document.getElementById(id);
 const app = $('app');
 
 /* ---------------- state ---------------- */
-// Share of the weekly goal per weekday (index 0 = Sunday), whole percentages adding up to 100.
-const evenSplit = () => [15, 15, 14, 14, 14, 14, 14];
-const validSplit = (s) => Array.isArray(s) && s.length === 7 && s.every((n) => Number.isInteger(n) && n >= 0) && s.reduce((a, n) => a + n, 0) === 100;
+// Each weekday's goal in whole pounds (index 0 = Sunday); the seven always add up to the weekly goal.
+function distribute(total, weights) {
+  const base = weights.reduce((a, n) => a + n, 0);
+  const raw = weights.map((w) => (base ? w / base * total : total / weights.length));
+  const out = raw.map(Math.floor);
+  let left = total - out.reduce((a, n) => a + n, 0);
+  raw.map((r, k) => [r - out[k], k]).sort((x, y) => y[0] - x[0]).forEach(([, k]) => { if (left > 0) { out[k]++; left--; } });
+  return out;
+}
+const WEEK7 = [1, 1, 1, 1, 1, 1, 1];
+const nums7 = (s) => Array.isArray(s) && s.length === 7 && s.every((n) => Number.isFinite(n) && n >= 0);
+function fixSettings(s) {
+  s.weeklyGoal = Math.max(0, Math.round((+s.weeklyGoal || 0) / 100)) * 100;
+  const W = s.weeklyGoal / 100;
+  const ok = nums7(s.dayGoals) && s.dayGoals.every(Number.isInteger) && s.dayGoals.reduce((a, n) => a + n, 0) === W;
+  if (nums7(s.split)) s.dayGoals = distribute(W, s.split);   // older versions stored percentages in `split`
+  else if (!ok) s.dayGoals = distribute(W, WEEK7);
+  delete s.split; delete s.dailyGoal;
+  return s;
+}
 function blank() {
-  return { v: 1, settings: { weeklyGoal: 75000, weekStart: 1, split: evenSplit() }, shifts: [], fuel: [], level: null };
+  return { v: 1, settings: { weeklyGoal: 75000, weekStart: 1, dayGoals: distribute(750, WEEK7) }, shifts: [], fuel: [], level: null };
 }
 function normalise(d) {
   const b = blank();
   if (!d || typeof d !== 'object' || !Array.isArray(d.shifts) || !Array.isArray(d.fuel)) return null;
   return {
     v: 1,
-    settings: Object.assign(b.settings, d.settings || {}, { split: validSplit((d.settings || {}).split) ? d.settings.split : evenSplit() }),
+    settings: fixSettings(Object.assign(b.settings, d.settings || {})),
     shifts: d.shifts.filter((s) => s && typeof s.start === 'number' && Array.isArray(s.deliveries)),
     fuel: d.fuel.filter((f) => f && typeof f.ts === 'number' && typeof f.amount === 'number'),
     level: LEVELS.some((l) => l.id === d.level) ? d.level : null,
@@ -75,7 +92,7 @@ const refNow = () => { const a = activeShift(); return a ? a.start : Date.now();
 function shiftsOfDay(key) { return state.shifts.filter((s) => dayKey(s.start) === key); }
 function shiftsOfWeek(ws) { return state.shifts.filter((s) => weekStartOf(s.start) === ws); }
 const sum = (arr, f) => arr.reduce((a, x) => a + f(x), 0);
-const dayGoal = (ts) => Math.round(state.settings.weeklyGoal * state.settings.split[new Date(ts).getDay()] / 100);
+const dayGoal = (ts) => state.settings.dayGoals[new Date(ts).getDay()] * 100;
 const weekBanked = (ws) => sum(shiftsOfWeek(ws).filter((s) => s.end), shiftTotal);
 
 /* two-tap confirm for destructive buttons */
@@ -338,54 +355,61 @@ document.querySelector('.tabs').addEventListener('click', (e) => {
 
 /* ---------------- settings ---------------- */
 function renderSettings() {
-  $('set-weekly').value = (state.settings.weeklyGoal / 100).toFixed(2);
+  $('set-weekly').value = (state.settings.weeklyGoal / 100).toFixed(0);
   $('set-weekstart').innerHTML = [1, 2, 3, 4, 5, 6, 0].map((d) => '<option value="' + d + '"' + (d === state.settings.weekStart ? ' selected' : '') + '>' + DAYFULL[d] + '</option>').join('');
   renderSplit();
   $('version').textContent = 'Delivery Tracker ' + VERSION;
   if (!$('backup-msg').textContent) $('backup-msg').textContent = backupAge();
 }
 
-/* daily split: one slider per day, always adding up to 100% of the weekly goal */
+/* daily goals: one slider per day in pounds, always adding up to the weekly goal */
 const pins = new Set();
 function setSplit(d, v) {
-  const sp = state.settings.split, idx = [0, 1, 2, 3, 4, 5, 6];
+  const sp = state.settings.dayGoals, W = state.settings.weeklyGoal / 100, idx = [0, 1, 2, 3, 4, 5, 6];
   const free = idx.filter((i) => i !== d && !pins.has(i));
   const locked = sum(idx.filter((i) => i !== d && pins.has(i)), (i) => sp[i]);
-  v = free.length ? Math.max(0, Math.min(100 - locked, v)) : 100 - locked;
-  const rest = 100 - locked - v, base = sum(free, (i) => sp[i]);
-  const raw = free.map((i) => (base ? sp[i] / base * rest : rest / free.length));
-  const fl = raw.map(Math.floor);
-  let left = rest - sum(fl, (n) => n);
-  raw.map((r, k) => [r - fl[k], k]).sort((a, b) => b[0] - a[0]).forEach(([, k]) => { if (left > 0) { fl[k]++; left--; } });
-  free.forEach((i, k) => { sp[i] = fl[k]; });
+  v = free.length ? Math.max(0, Math.min(W - locked, Math.round(v) || 0)) : W - locked;
+  const shares = distribute(W - locked - v, free.map((i) => sp[i]));
+  free.forEach((i, k) => { sp[i] = shares[k]; });
   sp[d] = v; pins.add(d);
 }
-function updateSplit() {
+function updateSplit(skip) {
+  const W = state.settings.weeklyGoal / 100;
   document.querySelectorAll('.split-row').forEach((row) => {
-    const d = +row.dataset.d, p = state.settings.split[d], r = row.querySelector('input');
-    r.value = p; r.style.setProperty('--p', p + '%');
-    row.classList.toggle('off', p === 0);
-    row.querySelector('b').textContent = p + '%';
-    row.querySelector('small').textContent = p ? money(Math.round(state.settings.weeklyGoal * p / 100)) : 'DAY OFF';
+    const d = +row.dataset.d, v = state.settings.dayGoals[d], r = row.querySelector('input[type=range]'), t = row.querySelector('.money input');
+    r.max = W; r.value = v; r.style.setProperty('--p', (W ? v / W * 100 : 0) + '%');
+    if (t !== skip) t.value = v;
+    row.classList.toggle('off', v === 0);
     const pin = row.querySelector('.pin');
     pin.classList.toggle('on', pins.has(d)); pin.textContent = pins.has(d) ? '🔒' : '🔓';
   });
 }
 function renderSplit() {
   const order = [0, 1, 2, 3, 4, 5, 6].map((i) => (i + state.settings.weekStart) % 7);
-  $('split').innerHTML = order.map((d) => '<div class="split-row" data-d="' + d + '"><span class="dn">' + DAYNAMES[d].toUpperCase() + '</span><input type="range" min="0" max="100" step="1" aria-label="' + DAYFULL[d] + ' share"><span class="sv"><b></b><small></small></span><button class="pin" aria-label="Lock ' + DAYFULL[d] + '"></button></div>').join('');
+  $('split').innerHTML = order.map((d) => '<div class="split-row" data-d="' + d + '"><span class="dn">' + DAYNAMES[d].toUpperCase() + '</span><input type="range" min="0" step="1" aria-label="' + DAYFULL[d] + ' goal"><span class="money"><em>£</em><input inputmode="numeric" maxlength="5" aria-label="' + DAYFULL[d] + ' goal in pounds"></span><button class="pin" aria-label="Lock ' + DAYFULL[d] + '"></button></div>').join('');
   updateSplit();
 }
-$('split').addEventListener('input', (e) => { setSplit(+e.target.closest('.split-row').dataset.d, +e.target.value); updateSplit(); });
-$('split').addEventListener('change', () => { save(); renderShift(); renderWeekly(); });
+$('split').addEventListener('input', (e) => {
+  if (e.target.type !== 'range') return;
+  setSplit(+e.target.closest('.split-row').dataset.d, +e.target.value); updateSplit();
+});
+$('split').addEventListener('change', (e) => {
+  if (e.target.type !== 'range') { setSplit(+e.target.closest('.split-row').dataset.d, parseFloat(e.target.value)); updateSplit(); }
+  save(); renderShift(); renderWeekly();
+});
 $('split').addEventListener('click', (e) => {
   const b = e.target.closest('.pin'); if (!b) return;
   const d = +b.closest('.split-row').dataset.d;
   if (pins.has(d)) pins.delete(d); else pins.add(d);
   updateSplit();
 });
-$('split-even').onclick = () => { state.settings.split = evenSplit(); pins.clear(); save(); renderAll(); };
-$('set-weekly').onchange = (e) => { state.settings.weeklyGoal = parseMoney(e.target.value); save(); renderAll(); };
+$('split-even').onclick = () => { state.settings.dayGoals = distribute(state.settings.weeklyGoal / 100, WEEK7); pins.clear(); save(); renderAll(); };
+$('set-weekly').onchange = (e) => {
+  // whole pounds only; the days keep their proportions when the weekly goal changes
+  const W = Math.round(parseMoney(e.target.value) / 100);
+  state.settings.dayGoals = distribute(W, state.settings.dayGoals); state.settings.weeklyGoal = W * 100;
+  pins.clear(); save(); renderAll();
+};
 $('set-weekstart').onchange = (e) => { state.settings.weekStart = +e.target.value; weekOffset = 0; save(); renderAll(); };
 const BK = 'deliveryTracker.lastBackup';
 function backupAge() {
