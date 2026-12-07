@@ -1,7 +1,7 @@
 'use strict';
 /* Delivery Tracker — all data lives in localStorage on this device. Money is stored in pence. */
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const KEY = 'deliveryTracker.v1';
 const DAY = 86400000;
 const LEVELS = [
@@ -182,6 +182,8 @@ function endShift() {
     setGoal('end', panel, Math.round(v), goal);
   };
   fig.classList.remove('pop'); paint(from);
+  $('end-backup').textContent = 'BACK UP DATA'; $('end-backup').classList.remove('did');
+  $('end-backup-msg').textContent = backupAge();
   $('shift-end').hidden = false;
   renderAll();
   const dur = earned ? Math.min(2600, 1200 + earned / 6) : 0, t0 = performance.now() + 650;
@@ -335,19 +337,37 @@ function renderSettings() {
   $('set-weekly').value = (state.settings.weeklyGoal / 100).toFixed(2);
   $('set-weekstart').innerHTML = [1, 2, 3, 4, 5, 6, 0].map((d) => '<option value="' + d + '"' + (d === state.settings.weekStart ? ' selected' : '') + '>' + DAYFULL[d] + '</option>').join('');
   $('version').textContent = 'Delivery Tracker ' + VERSION;
+  if (!$('backup-msg').textContent) $('backup-msg').textContent = backupAge();
 }
 $('set-daily').onchange = (e) => { state.settings.dailyGoal = parseMoney(e.target.value); save(); renderAll(); };
 $('set-weekly').onchange = (e) => { state.settings.weeklyGoal = parseMoney(e.target.value); save(); renderAll(); };
 $('set-weekstart').onchange = (e) => { state.settings.weekStart = +e.target.value; weekOffset = 0; save(); renderAll(); };
-$('export').onclick = async () => {
+const BK = 'deliveryTracker.lastBackup';
+function backupAge() {
+  const t = +localStorage.getItem(BK);
+  if (!t) return 'Never backed up.';
+  const d = Math.floor((Date.now() - t) / DAY);
+  return 'Last backup: ' + (d < 1 ? 'today' : d === 1 ? 'yesterday' : d + ' days ago') + '.';
+}
+// Opens the share sheet (Save to Files / iCloud Drive on iPhone); falls back to a plain download elsewhere.
+async function backup() {
   const name = 'delivery-tracker-' + dayKey(Date.now()) + '.json';
   const file = new File([JSON.stringify(state, null, 1)], name, { type: 'application/json' });
+  let shared = false;
   try {
-    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); $('backup-msg').textContent = 'Backup shared.'; return; }
-  } catch (e) { if (e && e.name === 'AbortError') return; }
-  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  $('backup-msg').textContent = 'Backup saved as ' + name + '.';
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); shared = true; }
+  } catch (e) { if (e && e.name === 'AbortError') return false; }
+  if (!shared) {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+  localStorage.setItem(BK, Date.now());
+  return true;
+}
+$('export').onclick = async () => { if (await backup()) $('backup-msg').textContent = 'Backup saved. ' + backupAge(); };
+$('end-backup').onclick = async () => {
+  const b = $('end-backup');
+  if (await backup()) { b.textContent = 'BACKED UP ✓'; b.classList.add('did'); $('end-backup-msg').textContent = ''; }
 };
 $('import').onclick = () => $('import-file').click();
 $('import-file').onchange = (e) => {

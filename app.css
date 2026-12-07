@@ -258,6 +258,8 @@ select { padding-right: 32px; -webkit-appearance: none; appearance: none; backgr
 @keyframes pop { 0% { transform: scale(1.18); } 100% { transform: scale(1); } }
 #end-goal { width: 100%; margin: 14px 0 22px; }
 #end-goal .bar i { transition: none; }
+#end-backup { flex: none; width: 100%; margin-top: 12px; }
+#end-backup.did { color: var(--good); }
 
 @media (max-height: 640px) {
   .head { min-height: 62px; padding-top: 8px; }
