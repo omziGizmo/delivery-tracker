@@ -187,6 +187,8 @@ b { font-family: var(--disp); font-weight: 700; font-variant-numeric: tabular-nu
 .weeknav { display: flex; align-items: center; justify-content: space-between; font-family: var(--disp); font-weight: 700; font-size: 18px; letter-spacing: .04em; }
 .weeknav button { width: 48px; height: 40px; font-size: 28px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; line-height: 1; }
 .weeknav button:disabled { opacity: .3; }
+.daypick { margin-bottom: 12px; text-align: center; }
+.daypick b { font-size: 19px; }
 .days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; height: 150px; margin-top: 10px; }
 .day { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; }
 .day .col { position: relative; width: 100%; flex: 1; display: flex; align-items: flex-end; background: rgba(255, 255, 255, .05); border-radius: 5px; overflow: hidden; }

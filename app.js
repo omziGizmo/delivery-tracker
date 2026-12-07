@@ -1,7 +1,7 @@
 'use strict';
 /* Delivery Tracker — all data lives in localStorage on this device. Money is stored in pence. */
 
-const VERSION = '1.9.0';
+const VERSION = '1.10.0';
 const KEY = 'deliveryTracker.v1';
 const DAY = 86400000;
 // Gauge positions used by versions before 1.6, kept so old saved data still loads.
@@ -98,9 +98,22 @@ const activeShift = () => state.shifts.find((s) => !s.end) || null;
 // Time actually worked: paused stretches are left out. `paused` is the total paused so far, `pausedAt` is set while paused.
 const worked = (s) => (s.end || s.pausedAt || Date.now()) - s.start - (s.paused || 0);
 const shiftTotal = (s) => s.deliveries.reduce((a, d) => a + d.amount, 0);
-const refNow = () => { const a = activeShift(); return a ? a.start : Date.now(); };
-function shiftsOfDay(key) { return state.shifts.filter((s) => dayKey(s.start) === key); }
-function shiftsOfWeek(ws) { return state.shifts.filter((s) => weekStartOf(s.start) === ws); }
+// Every shift belongs to one day, fixed when it starts (`day`); running, pausing or ending past midnight never moves it.
+const dayTs = (key) => { const p = key.split('-').map(Number); return new Date(p[0], p[1] - 1, p[2], 12).getTime(); };   // noon of that day
+const shiftDay = (s) => s.day || dayKey(s.start);
+// The day the next shift will count towards. You can pick it on the start screen (today or up to 6 days back);
+// otherwise it is today, or the day of a shift that ended in the last 3 hours (so a restart after midnight stays put).
+let picked = null;
+function startDay() {
+  const today = dayKey(Date.now()), back = (k) => Math.round((dayTs(today) - dayTs(k)) / DAY);
+  if (picked && Date.now() - picked.at < 6 * 3600000 && back(picked.day) >= 0 && back(picked.day) <= 6) return picked.day;
+  picked = null;
+  const last = state.shifts.filter((s) => s.end).sort((a, b) => b.end - a.end)[0];
+  return last && Date.now() - last.end < 3 * 3600000 && back(shiftDay(last)) >= 0 ? shiftDay(last) : today;
+}
+const refNow = () => { const a = activeShift(); return dayTs(a ? shiftDay(a) : startDay()); };
+function shiftsOfDay(key) { return state.shifts.filter((s) => shiftDay(s) === key); }
+function shiftsOfWeek(ws) { return state.shifts.filter((s) => weekStartOf(dayTs(shiftDay(s))) === ws); }
 const sum = (arr, f) => arr.reduce((a, x) => a + f(x), 0);
 const dayGoal = (ts) => state.settings.dayGoals[new Date(ts).getDay()] * 100;
 const weekBanked = (ws) => sum(shiftsOfWeek(ws).filter((s) => s.end), shiftTotal);
@@ -202,8 +215,13 @@ function renderShift() {
   const u = $('undo-last');
   u.hidden = !last;
   if (last) u.innerHTML = 'LAST ' + money(last.amount) + '<u>UNDO</u>';
-  const n = shiftsOfDay(dayKey(Date.now())).length;
-  $('off-hint').textContent = n ? 'Shifts today: ' + n + '. Start another to log more deliveries.' : 'Start a shift to log deliveries.';
+  const day = dayKey(refNow()), ago = Math.round((dayTs(dayKey(Date.now())) - dayTs(day)) / DAY);
+  const dname = DAYNAMES[new Date(dayTs(day)).getDay()].toUpperCase();
+  $('st-today-lbl').textContent = (ago === 0 ? 'TODAY' : dname) + ' ›';
+  $('day-label').textContent = dname + ' ' + dateOf(dayTs(day)).toUpperCase() + (ago === 0 ? ' · TODAY' : ago === 1 ? ' · YESTERDAY' : '');
+  $('day-prev').disabled = ago >= 6; $('day-next').disabled = ago <= 0;
+  const n = shiftsOfDay(day).length;
+  $('off-hint').textContent = n ? 'Shifts already on this day: ' + n + '. Another shift adds to the same day.' : 'Start a shift to log deliveries.';
   renderEntry();
 }
 function renderTodayList() {
@@ -227,7 +245,7 @@ $('key-back').onclick = () => { entry = entry.slice(0, -1); renderEntry(); };
 $('add-delivery').onclick = () => {
   const a = activeShift(), amt = parseMoney(entry);
   if (!a || !amt) return;
-  const dg = dayGoal(a.start), before = sum(shiftsOfDay(dayKey(a.start)), shiftTotal);
+  const dg = dayGoal(dayTs(shiftDay(a))), before = sum(shiftsOfDay(shiftDay(a)), shiftTotal);
   a.deliveries.push({ id: uid(), ts: Date.now(), amount: amt });
   play(dg > 0 && before < dg && before + amt >= dg ? 'goal' : 'add');
   entry = ''; save(); renderShift();
@@ -235,10 +253,18 @@ $('add-delivery').onclick = () => {
 $('undo-last').onclick = () => { const a = activeShift(); if (a && a.deliveries.pop()) { save(); renderShift(); } };
 $('start-shift').onclick = () => {
   if (activeShift()) return;
-  state.shifts.push({ id: uid(), start: Date.now(), end: null, deliveries: [] });
+  state.shifts.push({ id: uid(), start: Date.now(), day: startDay(), end: null, deliveries: [] });
+  picked = null;
   play('confirm');
   entry = ''; save(); renderAll();
 };
+const pickDay = (step) => {
+  const day = dayKey(addDays(dayTs(startDay()), step)), ago = Math.round((dayTs(dayKey(Date.now())) - dayTs(day)) / DAY);
+  if (activeShift() || ago < 0 || ago > 6) return;
+  picked = { day, at: Date.now() }; play('nav'); renderAll();
+};
+$('day-prev').onclick = () => pickDay(-1);
+$('day-next').onclick = () => pickDay(1);
 $('st-today-btn').onclick = () => { renderTodayList(); $('sheet-today').hidden = false; };
 $('sheet-today').addEventListener('click', (e) => { if (e.target.id === 'sheet-today' || 'close' in e.target.dataset) $('sheet-today').hidden = true; });
 
@@ -253,7 +279,7 @@ $('pause-shift').onclick = () => {
 $('end-shift').onclick = (e) => { play(e.currentTarget.classList.contains('arm') ? 'confirm' : 'end'); arm(e.currentTarget, 'END SHIFT?', endShift); };
 function endShift() {
   const a = activeShift(); if (!a) return;
-  const ws = weekStartOf(a.start), from = weekBanked(ws), earned = shiftTotal(a), goal = state.settings.weeklyGoal;
+  const ws = weekStartOf(dayTs(shiftDay(a))), from = weekBanked(ws), earned = shiftTotal(a), goal = state.settings.weeklyGoal;
   a.end = Date.now();
   if (a.pausedAt) { a.paused = (a.paused || 0) + (a.end - a.pausedAt); a.pausedAt = null; }
   save();
@@ -297,7 +323,7 @@ function renderWeekly() {
   if (live > 0) $('wg-text').textContent += '  ·  +' + money(live) + ' this shift';
 
   const days = [];
-  for (let i = 0; i < 7; i++) { const ts = addDays(ws, i); days.push({ ts, goal: dayGoal(ts), total: sum(shiftsOfDay(dayKey(ts)).filter((s) => weekStartOf(s.start) === ws), shiftTotal) }); }
+  for (let i = 0; i < 7; i++) { const ts = addDays(ws, i); days.push({ ts, goal: dayGoal(ts), total: sum(shiftsOfDay(dayKey(ts)), shiftTotal) }); }
   const max = Math.max(...days.map((d) => Math.max(d.total, d.goal)), 1), todayK = dayKey(refNow());
   $('wk-days').innerHTML = days.map((d) =>
     '<div class="day' + (d.total > d.goal ? ' over' : '') + (dayKey(d.ts) === todayK ? ' today' : '') + '">' +

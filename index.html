@@ -86,7 +86,7 @@
       </div>
       <button class="stat" id="st-today-btn">
         <svg class="ic"><use href="#i-cash"/></svg>
-        <div><small>TODAY ›</small><b id="st-today">£0.00</b></div>
+        <div><small id="st-today-lbl">TODAY ›</small><b id="st-today">£0.00</b></div>
       </button>
       <div class="stat">
         <svg class="ic"><use href="#i-calendar"/></svg>
@@ -126,6 +126,11 @@
     </div>
 
     <div class="off-only start-wrap">
+      <div class="weeknav daypick">
+        <button id="day-prev" aria-label="Earlier day">‹</button>
+        <div><small>SHIFT COUNTS TOWARDS</small><b id="day-label"></b></div>
+        <button id="day-next" aria-label="Later day">›</button>
+      </div>
       <button class="btn-pink big" id="start-shift">START SHIFT</button>
       <p class="hint" id="off-hint">Start a shift to log deliveries.</p>
     </div>
