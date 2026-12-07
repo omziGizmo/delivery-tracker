@@ -1,7 +1,7 @@
 'use strict';
 /* Delivery Tracker — all data lives in localStorage on this device. Money is stored in pence. */
 
-const VERSION = '1.6.0';
+const VERSION = '1.6.1';
 const KEY = 'deliveryTracker.v1';
 const DAY = 86400000;
 // Gauge positions used by versions before 1.6, kept so old saved data still loads.
@@ -15,7 +15,9 @@ const app = $('app');
 
 /* ---------------- state ---------------- */
 // Each weekday's goal in whole pounds (index 0 = Sunday); the seven always add up to the weekly goal.
-function distribute(total, weights) {
+function distribute(total, weights, unit) {
+  // share out in multiples of `unit` (e.g. £5) when the total allows it, otherwise to the pound
+  if (unit > 1 && total % unit === 0) return distribute(total / unit, weights).map((n) => n * unit);
   const base = weights.reduce((a, n) => a + n, 0);
   const raw = weights.map((w) => (base ? w / base * total : total / weights.length));
   const out = raw.map(Math.floor);
@@ -176,6 +178,8 @@ function renderShift() {
   const dg = dayGoal(refNow());
   $('dg-target').textContent = dg ? money(dg) : 'DAY OFF';
   setGoal('dg', $('daily-goal'), today, dg);
+  $('sw-target').textContent = money(state.settings.weeklyGoal);
+  setGoal('sw', $('shift-weekly-goal'), weekBanked(weekStartOf(refNow())), state.settings.weeklyGoal);
   const last = a && a.deliveries[a.deliveries.length - 1];
   const u = $('undo-last');
   u.hidden = !last;
@@ -432,13 +436,13 @@ function renderSettings() {
 }
 
 /* daily goals: one slider per day in pounds, always adding up to the weekly goal */
-const pins = new Set();
+const pins = new Set(), STEP = 5;   // sliders move in £5 steps; typing an amount is still exact
 function setSplit(d, v) {
   const sp = state.settings.dayGoals, W = state.settings.weeklyGoal / 100, idx = [0, 1, 2, 3, 4, 5, 6];
   const free = idx.filter((i) => i !== d && !pins.has(i));
   const locked = sum(idx.filter((i) => i !== d && pins.has(i)), (i) => sp[i]);
   v = free.length ? Math.max(0, Math.min(W - locked, Math.round(v) || 0)) : W - locked;
-  const shares = distribute(W - locked - v, free.map((i) => sp[i]));
+  const shares = distribute(W - locked - v, free.map((i) => sp[i]), STEP);
   free.forEach((i, k) => { sp[i] = shares[k]; });
   sp[d] = v; pins.add(d);
 }
@@ -455,7 +459,7 @@ function updateSplit(skip) {
 }
 function renderSplit() {
   const order = [0, 1, 2, 3, 4, 5, 6].map((i) => (i + state.settings.weekStart) % 7);
-  $('split').innerHTML = order.map((d) => '<div class="split-row" data-d="' + d + '"><span class="dn">' + DAYNAMES[d].toUpperCase() + '</span><input type="range" min="0" step="1" aria-label="' + DAYFULL[d] + ' goal"><span class="money"><em>£</em><input inputmode="numeric" maxlength="5" aria-label="' + DAYFULL[d] + ' goal in pounds"></span><button class="pin" aria-label="Lock ' + DAYFULL[d] + '"></button></div>').join('');
+  $('split').innerHTML = order.map((d) => '<div class="split-row" data-d="' + d + '"><span class="dn">' + DAYNAMES[d].toUpperCase() + '</span><input type="range" min="0" step="' + STEP + '" aria-label="' + DAYFULL[d] + ' goal"><span class="money"><em>£</em><input inputmode="numeric" maxlength="5" aria-label="' + DAYFULL[d] + ' goal in pounds"></span><button class="pin" aria-label="Lock ' + DAYFULL[d] + '"></button></div>').join('');
   updateSplit();
 }
 $('split').addEventListener('input', (e) => {
@@ -472,7 +476,7 @@ $('split').addEventListener('click', (e) => {
   if (pins.has(d)) pins.delete(d); else pins.add(d);
   updateSplit();
 });
-$('split-even').onclick = () => { state.settings.dayGoals = distribute(state.settings.weeklyGoal / 100, WEEK7); pins.clear(); save(); renderAll(); };
+$('split-even').onclick = () => { state.settings.dayGoals = distribute(state.settings.weeklyGoal / 100, WEEK7, STEP); pins.clear(); save(); renderAll(); };
 $('set-weekly').onchange = (e) => {
   // whole pounds only; the days keep their proportions when the weekly goal changes
   const W = Math.round(parseMoney(e.target.value) / 100);
