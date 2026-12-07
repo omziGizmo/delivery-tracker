@@ -1,7 +1,7 @@
 'use strict';
 /* Delivery Tracker — all data lives in localStorage on this device. Money is stored in pence. */
 
-const VERSION = '1.2.0';
+const VERSION = '1.2.3';
 const KEY = 'deliveryTracker.v1';
 const DAY = 86400000;
 const LEVELS = [
@@ -443,4 +443,11 @@ renderAll();
 setInterval(renderTimer, 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) renderAll(); });
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  // Check for a new version every time the app comes to the front, and switch to it as soon as it is ready.
+  const had = !!navigator.serviceWorker.controller; let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !reloaded) { reloaded = true; location.reload(); } });
+  navigator.serviceWorker.register('sw.js').then((reg) => {
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+  }).catch(() => {});
+}
