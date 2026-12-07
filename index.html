@@ -53,6 +53,9 @@
       <path d="M4 21V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16zM3 21h13M15 10h1.500a1.500 1.500 0 0 1 1.500 1.500V16a1.500 1.500 0 0 0 3 0V8.500L18.500 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
       <rect x="6.500" y="5.500" width="6" height="4.500" rx=".8" fill="currentColor"/>
     </symbol>
+    <symbol id="i-food" viewBox="0 0 24 24">
+      <path d="M6.500 9h11l-1 11.200a2 2 0 0 1-2 1.800h-5a2 2 0 0 1-2-1.800zM5 9h14M12 9V5l3.500-2" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
     <symbol id="i-bars" viewBox="0 0 24 24">
       <path d="M5 20v-6M12 20V9M19 20V4" stroke="currentColor" stroke-width="3.500" stroke-linecap="butt"/>
     </symbol>
@@ -137,6 +140,10 @@
         <h2>BY DAY</h2>
         <div class="days" id="wk-days"></div>
       </div>
+      <div class="panel">
+        <h2>AFTER COSTS</h2>
+        <div class="cyc-rows" id="wk-costs"></div>
+      </div>
       <div class="tiles" id="wk-tiles"></div>
     </div>
   </section>
@@ -150,24 +157,18 @@
     </div>
     <div class="scroll" id="car-fuel">
       <div class="panel">
-        <h2>ADD FUEL</h2>
+        <h2>FILL UP</h2>
         <div class="fuelform">
-          <label>FUEL LEVEL (BEFORE)
-            <select id="fuel-before"></select>
-          </label>
-          <label>AMOUNT SPENT
+          <label>COST TO FILL THE TANK
             <span class="money"><em>£</em><input id="fuel-amount" inputmode="decimal" placeholder="0.00" autocomplete="off"></span>
           </label>
-          <label>FUEL LEVEL (AFTER)
-            <select id="fuel-after"></select>
-          </label>
-          <button class="btn-pink" id="add-fuel">ADD FUEL</button>
+          <button class="btn-pink" id="add-fuel">FILL UP</button>
         </div>
         <p class="hint err" id="fuel-err" hidden></p>
       </div>
 
       <div class="panel">
-        <h2>CURRENT FUEL CYCLE</h2>
+        <h2>CURRENT TANK</h2>
         <div class="cycle">
           <div class="gauge">
             <svg viewBox="0 0 120 74" id="gauge-svg"></svg>
@@ -176,29 +177,55 @@
           </div>
           <div class="cyc-rows">
             <div><svg class="ic"><use href="#i-scooter"/></svg><span>DELIVERY EARNINGS</span><b id="cy-earn">£0.00</b></div>
-            <div><svg class="ic"><use href="#i-pump"/></svg><span>FUEL SPEND</span><b id="cy-fuel">£0.00</b></div>
+            <div><svg class="ic"><use href="#i-pump"/></svg><span>FUEL USED (EST.)</span><b id="cy-fuel">£0.00</b></div>
             <div><svg class="ic"><use href="#i-cash"/></svg><span>AFTER FUEL</span><b id="cy-net">£0.00</b></div>
             <div><svg class="ic"><use href="#i-bars"/></svg><span>CP1D (COST PER £100)</span><b class="boxed" id="cy-cp1d">—</b></div>
           </div>
         </div>
-        <div class="levelpick" id="level-pick"></div>
+        <div class="levelrow"><span>R</span><input type="range" id="level" min="0" max="100" step="1" aria-label="Fuel level"><span>F</span></div>
         <p class="hint" id="cy-hint"></p>
       </div>
 
       <div class="panel">
         <h2>FUEL STATS <span class="thin">(ALL TIME)</span></h2>
         <div class="tiles five">
-          <div class="tile"><small>LAST CP1D</small><b id="fs-prev">—</b></div>
+          <div class="tile"><small>LAST TANK CP1D</small><b id="fs-prev">—</b></div>
           <div class="tile"><small>AVG CP1D</small><b id="fs-avg">—</b></div>
           <div class="tile"><small class="good">▼ BEST</small><b id="fs-best">—</b></div>
           <div class="tile"><small class="bad">▲ WORST</small><b id="fs-worst">—</b></div>
-          <div class="tile wide"><small>TOTAL FUEL</small><b id="fs-total">£0.00</b></div>
+          <div class="tile wide"><small>TOTAL SPENT ON FUEL</small><b id="fs-total">£0.00</b></div>
         </div>
       </div>
     </div>
     <div class="scroll" id="car-history" hidden>
-      <div class="panel"><h2>FUEL CYCLES</h2><div class="list" id="hist-cycles"></div></div>
-      <div class="panel"><h2>REFUELS</h2><div class="list" id="hist-fuel"></div></div>
+      <div class="panel"><h2>TANKS</h2><div class="list" id="hist-cycles"></div></div>
+      <div class="panel"><h2>FILL-UPS</h2><div class="list" id="hist-fuel"></div></div>
+    </div>
+  </section>
+
+  <!-- ============ FOOD & DRINK ============ -->
+  <section class="screen" id="screen-food" hidden>
+    <header class="head"><h1 class="banner">FOOD &amp; DRINK</h1></header>
+    <div class="scroll">
+      <div class="panel">
+        <h2>ADD SPEND</h2>
+        <div class="levelpick seg" id="food-kind">
+          <button data-kind="food" class="on">FOOD</button>
+          <button data-kind="drink">DRINK</button>
+        </div>
+        <div class="fuelform">
+          <label>AMOUNT SPENT
+            <span class="money"><em>£</em><input id="food-amount" inputmode="decimal" placeholder="0.00" autocomplete="off"></span>
+          </label>
+          <button class="btn-pink" id="add-food">ADD</button>
+        </div>
+        <p class="hint err" id="food-err" hidden></p>
+      </div>
+      <div class="tiles">
+        <div class="tile"><small>TODAY</small><b id="food-today">£0.00</b></div>
+        <div class="tile"><small>THIS WEEK</small><b id="food-week">£0.00</b></div>
+      </div>
+      <div class="panel"><h2>THIS WEEK</h2><div class="list" id="food-list"></div></div>
     </div>
   </section>
 
@@ -240,6 +267,7 @@
     <button data-screen="shift" class="on"><svg><use href="#i-scooter"/></svg>SHIFT</button>
     <button data-screen="weekly"><svg><use href="#i-calendar"/></svg>WEEKLY</button>
     <button data-screen="car"><svg><use href="#i-car"/></svg>CAR</button>
+    <button data-screen="food"><svg><use href="#i-food"/></svg>FOOD</button>
     <button data-screen="settings"><svg><use href="#i-gear"/></svg>SETTINGS</button>
   </nav>
 

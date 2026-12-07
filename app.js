@@ -1,16 +1,12 @@
 'use strict';
 /* Delivery Tracker — all data lives in localStorage on this device. Money is stored in pence. */
 
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 const KEY = 'deliveryTracker.v1';
 const DAY = 86400000;
-const LEVELS = [
-  { id: 'reserve', name: 'Reserve', short: 'R', frac: 0.04 },
-  { id: 'quarter', name: '¼', short: '¼', frac: 0.25 },
-  { id: 'half', name: '½', short: '½', frac: 0.5 },
-  { id: 'three', name: '¾', short: '¾', frac: 0.75 },
-  { id: 'full', name: 'Full', short: 'F', frac: 1 },
-];
+// Gauge positions used by versions before 1.6, kept so old saved data still loads.
+const OLD_LEVELS = { reserve: 0.05, quarter: 0.25, half: 0.5, three: 0.75, full: 1 };
+const frac01 = (v, dflt) => (typeof v === 'number' && isFinite(v) ? Math.max(0, Math.min(1, v)) : v in OLD_LEVELS ? OLD_LEVELS[v] : dflt);
 const DAYNAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const DAYFULL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -40,7 +36,7 @@ function fixSettings(s) {
   return s;
 }
 function blank() {
-  return { v: 1, settings: { weeklyGoal: 75000, weekStart: 1, sound: true, dayGoals: distribute(750, WEEK7) }, shifts: [], fuel: [], level: null };
+  return { v: 1, settings: { weeklyGoal: 75000, weekStart: 1, sound: true, dayGoals: distribute(750, WEEK7) }, shifts: [], fuel: [], food: [], level: 1 };
 }
 function normalise(d) {
   const b = blank();
@@ -49,8 +45,9 @@ function normalise(d) {
     v: 1,
     settings: fixSettings(Object.assign(b.settings, d.settings || {})),
     shifts: d.shifts.filter((s) => s && typeof s.start === 'number' && Array.isArray(s.deliveries)),
-    fuel: d.fuel.filter((f) => f && typeof f.ts === 'number' && typeof f.amount === 'number'),
-    level: LEVELS.some((l) => l.id === d.level) ? d.level : null,
+    fuel: d.fuel.filter((f) => f && typeof f.ts === 'number' && typeof f.amount === 'number').map((f) => ({ id: f.id || uid(), ts: f.ts, amount: f.amount, before: frac01(f.before, 0.05) })),
+    food: (Array.isArray(d.food) ? d.food : []).filter((f) => f && typeof f.ts === 'number' && typeof f.amount === 'number'),
+    level: frac01(d.level, 1),
   };
 }
 function load() {
@@ -291,29 +288,42 @@ function renderWeekly() {
     ['BEST DAY', best.total ? DAYNAMES[new Date(best.ts).getDay()] + ' ' + money(best.total) : '—'],
     ['SHIFTS', shifts.length || '—'],
   ];
+  const ids = new Set(); shifts.forEach((s) => s.deliveries.forEach((d) => ids.add(d.id)));
+  const fuelUsed = fuelUsedFor(ids), food = sum(state.food.filter((f) => weekStartOf(f.ts) === ws), (f) => f.amount);
+  const costRow = (icon, label, value, cls) => '<div><svg class="ic"><use href="#i-' + icon + '"/></svg><span>' + label + '</span><b' + (cls ? ' class="' + cls + '"' : '') + '>' + value + '</b></div>';
+  $('wk-costs').innerHTML = costRow('scooter', 'EARNED', money(all)) + costRow('pump', 'FUEL USED (EST.)', fuelUsed ? '-' + money(fuelUsed) : '—') +
+    costRow('food', 'FOOD & DRINK', food ? '-' + money(food) : '—') + costRow('cash', 'KEPT', money(all - fuelUsed - food), 'boxed');
   $('wk-tiles').innerHTML = tiles.map((t) => '<div class="tile"><small>' + t[0] + '</small><b' + (t[2] ? ' class="od"' : '') + '>' + t[1] + '</b></div>').join('');
 }
 $('wk-prev').onclick = () => { weekOffset--; renderWeekly(); };
 $('wk-next').onclick = () => { if (weekOffset < 0) weekOffset++; renderWeekly(); };
 
 /* ---------------- car / fuel ---------------- */
-// A cycle starts at a refuel logged from Reserve and ends at the next refuel logged from Reserve.
+// Every fill-up is a fill to full, so the cost of a fill-up is exactly the fuel burned since the previous one.
+// A "tank" runs from one fill-up to the next. Between fill-ups the fuel used is estimated from the level slider.
+const fuelFills = () => state.fuel.slice().sort((a, b) => a.ts - b.ts);
+function tankCost(fills) {            // estimated cost of a whole tank, from the fill-ups logged so far
+  let est = null;
+  fills.forEach((f) => { const used = 1 - f.before; if (used >= 0.25) est = f.amount / used; else if (est === null) est = f.amount; });
+  return est;
+}
 function fuelCycles() {
-  const entries = state.fuel.slice().sort((a, b) => a.ts - b.ts);
-  const cycles = []; let cur = null;
-  entries.forEach((f) => {
-    if (f.before === 'reserve') { if (cur) cur.end = f.ts; cur = { start: f.ts, end: null, fuel: f.amount, earn: 0 }; cycles.push(cur); }
-    else if (cur) cur.fuel += f.amount;
-  });
+  const fills = fuelFills(), cycles = [];
+  for (let i = 1; i < fills.length; i++) cycles.push({ start: fills[i - 1].ts, end: fills[i].ts, fuel: fills[i].amount });
+  if (fills.length) cycles.push({ start: fills[fills.length - 1].ts, end: null, fuel: Math.round((1 - state.level) * tankCost(fills)) });
+  cycles.forEach((c) => { c.earn = 0; c.items = []; });
   state.shifts.forEach((s) => s.deliveries.forEach((d) => {
     const c = cycles.find((c) => d.ts >= c.start && (c.end === null || d.ts < c.end));
-    if (c) c.earn += d.amount;
+    if (c) { c.earn += d.amount; c.items.push(d); }
   }));
   cycles.forEach((c) => { c.cp1d = c.earn > 0 ? Math.round(c.fuel / c.earn * 10000) : null; });
   return cycles;
 }
-function drawGauge(level) {
-  const frac = level ? LEVELS.find((l) => l.id === level).frac : 0;
+// Fuel cost attributed to a set of deliveries: each tank's cost is shared across its deliveries by earnings.
+function fuelUsedFor(ids) {
+  return Math.round(sum(fuelCycles(), (c) => (c.earn > 0 ? c.fuel * sum(c.items.filter((d) => ids.has(d.id)), (d) => d.amount) / c.earn : 0)));
+}
+function drawGauge(frac) {
   const arc = 'M12 66A48 48 0 0 1 108 66';
   const a = Math.PI * (1 - frac), nx = 60 + 34 * Math.cos(a), ny = 66 - 34 * Math.sin(a);
   let ticks = '';
@@ -321,26 +331,27 @@ function drawGauge(level) {
   $('gauge-svg').innerHTML =
     '<defs><linearGradient id="gg" x1="0" x2="1"><stop offset="0" stop-color="#ff4d5e"/><stop offset=".35" stop-color="#ff3fa4"/><stop offset="1" stop-color="#ffd9ec"/></linearGradient></defs>' +
     '<path d="' + arc + '" fill="none" stroke="rgba(255,255,255,.14)" stroke-width="9" stroke-linecap="round"/>' +
-    (level ? '<path d="' + arc + '" fill="none" stroke="url(#gg)" stroke-width="9" stroke-linecap="round" pathLength="100" stroke-dasharray="' + (frac * 100) + ' 100"/>' : '') +
+    (frac > 0.01 ? '<path d="' + arc + '" fill="none" stroke="url(#gg)" stroke-width="9" stroke-linecap="round" pathLength="100" stroke-dasharray="' + (frac * 100) + ' 100"/>' : '') +
     ticks +
-    (level ? '<line x1="60" y1="66" x2="' + nx + '" y2="' + ny + '" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/>' : '') +
+    '<line x1="60" y1="66" x2="' + nx + '" y2="' + ny + '" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/>' +
     '<circle cx="60" cy="66" r="4" fill="#fff"/>' +
     '<text x="8" y="73" font-size="9" font-weight="700" fill="#b9a6c4" font-family="sans-serif">R</text><text x="106" y="73" font-size="9" font-weight="700" fill="#b9a6c4" font-family="sans-serif">F</text>';
-  $('gauge-label').textContent = level ? LEVELS.find((l) => l.id === level).name.toUpperCase() : '—';
+  const pct = Math.round(frac * 100);
+  $('gauge-label').textContent = pct <= 10 ? 'RESERVE' : pct >= 100 ? 'FULL' : pct + '%';
 }
 const cp = (v) => (v === null || v === undefined ? '—' : money(v));
 function renderCar() {
-  const cycles = fuelCycles(), cur = cycles.length && !cycles[cycles.length - 1].end ? cycles[cycles.length - 1] : null;
+  const cycles = fuelCycles(), cur = cycles.length ? cycles[cycles.length - 1] : null;
   const done = cycles.filter((c) => c.end), rated = done.filter((c) => c.cp1d !== null);
+  const pct = Math.round(state.level * 100), slider = $('level');
   drawGauge(state.level);
-  $('level-pick').innerHTML = LEVELS.map((l) => '<button data-l="' + l.id + '"' + (state.level === l.id ? ' class="on"' : '') + '>' + l.name.toUpperCase() + '</button>').join('');
+  slider.value = pct; slider.style.setProperty('--p', pct + '%');
   $('cy-earn').textContent = money(cur ? cur.earn : 0);
   $('cy-fuel').textContent = money(cur ? cur.fuel : 0);
   $('cy-net').textContent = money(cur ? cur.earn - cur.fuel : 0);
   $('cy-cp1d').textContent = cp(cur ? cur.cp1d : null);
-  $('cy-hint').textContent = !cur ? 'Log a refuel with Reserve as the before-level to start your first fuel cycle.'
-    : state.level === 'reserve' ? 'At reserve. Log your refuel to close this cycle and fix its CP1D.'
-    : 'Cycle started ' + dateOf(cur.start) + '. CP1D is provisional until your next refuel from Reserve.';
+  $('cy-hint').textContent = !cur ? 'Log your first fill-up to start tracking. Then slide the fuel level down as the tank drops to see your CP1D so far.'
+    : 'Filled up ' + dateOf(cur.start) + '. A full tank is costed at about ' + money(Math.round(tankCost(fuelFills()))) + '. The CP1D here is an estimate from the slider; it becomes exact when you next fill up.';
   $('fs-prev').textContent = cp(done.length ? done[done.length - 1].cp1d : null);
   const tf = sum(rated, (c) => c.fuel), te = sum(rated, (c) => c.earn);
   $('fs-avg').textContent = cp(te ? Math.round(tf / te * 10000) : null);
@@ -349,44 +360,66 @@ function renderCar() {
   $('fs-total').textContent = money(sum(state.fuel, (f) => f.amount));
 
   const hc = $('hist-cycles');
-  hc.innerHTML = cycles.length ? '' : '<div class="empty-list">No fuel cycles yet.</div>';
+  hc.innerHTML = cycles.length ? '' : '<div class="empty-list">No tanks tracked yet.</div>';
   cycles.slice().reverse().forEach((c) => {
     const el = document.createElement('div'); el.className = 'item';
-    el.innerHTML = '<div class="main"><b>' + dateOf(c.start) + ' – ' + (c.end ? dateOf(c.end) : 'now') + '</b><span>Earned ' + money(c.earn) + ' · Fuel ' + money(c.fuel) + ' · After fuel ' + money(c.earn - c.fuel) + '</span></div><span class="amt">' + cp(c.cp1d) + (c.end ? '' : '*') + '</span>';
+    el.innerHTML = '<div class="main"><b>' + dateOf(c.start) + ' – ' + (c.end ? dateOf(c.end) : 'now') + '</b><span>Earned ' + money(c.earn) + ' · Fuel ' + money(c.fuel) + (c.end ? '' : ' (est.)') + ' · After fuel ' + money(c.earn - c.fuel) + '</span></div><span class="amt">' + cp(c.cp1d) + (c.end ? '' : '*') + '</span>';
     hc.appendChild(el);
   });
   const hf = $('hist-fuel');
-  hf.innerHTML = state.fuel.length ? '' : '<div class="empty-list">No refuels logged yet.</div>';
-  const nm = (id) => (LEVELS.find((l) => l.id === id) || { name: '?' }).name;
-  state.fuel.slice().sort((a, b) => b.ts - a.ts).forEach((f) => {
+  hf.innerHTML = state.fuel.length ? '' : '<div class="empty-list">No fill-ups logged yet.</div>';
+  fuelFills().reverse().forEach((f) => {
     const el = document.createElement('div'); el.className = 'item';
-    el.innerHTML = '<div class="main"><b>' + nm(f.before) + ' → ' + nm(f.after) + '</b><span>' + dateOf(f.ts) + ', ' + timeOf(f.ts) + '</span></div><span class="amt">' + money(f.amount) + '</span><button class="del" aria-label="Delete">✕</button>';
-    el.querySelector('.del').onclick = (e) => arm(e.currentTarget, '?', () => { state.fuel = state.fuel.filter((x) => x.id !== f.id); save(); renderCar(); });
+    el.innerHTML = '<div class="main"><b>Fill-up from ' + (f.before <= 0.1 ? 'reserve' : Math.round(f.before * 100) + '%') + '</b><span>' + dateOf(f.ts) + ', ' + timeOf(f.ts) + '</span></div><span class="amt">' + money(f.amount) + '</span><button class="del" aria-label="Delete">✕</button>';
+    el.querySelector('.del').onclick = (e) => arm(e.currentTarget, '?', () => { state.fuel = state.fuel.filter((x) => x.id !== f.id); save(); renderAll(); });
     hf.appendChild(el);
   });
 }
-function fillFuelForm() {
-  const opts = (sel) => LEVELS.map((l) => '<option value="' + l.id + '"' + (l.id === sel ? ' selected' : '') + '>' + l.name + '</option>').join('');
-  $('fuel-before').innerHTML = opts(state.level && state.level !== 'full' ? state.level : 'reserve');
-  $('fuel-after').innerHTML = opts('full');
-}
 $('add-fuel').onclick = () => {
-  const before = $('fuel-before').value, after = $('fuel-after').value, amount = parseMoney($('fuel-amount').value);
-  const idx = (id) => LEVELS.findIndex((l) => l.id === id), err = $('fuel-err');
+  const amount = parseMoney($('fuel-amount').value), err = $('fuel-err');
   err.hidden = true;
-  if (!amount) { err.textContent = 'Enter the amount spent.'; err.hidden = false; return; }
-  if (idx(after) <= idx(before)) { err.textContent = 'The level after refuelling must be higher than before.'; err.hidden = false; return; }
-  state.fuel.push({ id: uid(), ts: Date.now(), before, after, amount });
-  state.level = after; save();
+  if (!amount) { err.textContent = 'Enter what the fill-up cost.'; err.hidden = false; return; }
+  state.fuel.push({ id: uid(), ts: Date.now(), amount, before: state.level });
+  state.level = 1; save();
   $('fuel-amount').value = ''; $('fuel-amount').blur();
-  fillFuelForm(); renderCar();
+  renderAll();
 };
-$('level-pick').addEventListener('click', (e) => { const l = e.target.dataset.l; if (l) { state.level = l; save(); fillFuelForm(); renderCar(); } });
+$('level').addEventListener('input', (e) => { state.level = +e.target.value / 100; renderCar(); });
+$('level').addEventListener('change', () => { save(); renderWeekly(); });
 document.querySelector('.tabs').addEventListener('click', (e) => {
   const t = e.target.dataset.tab; if (!t) return;
   document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b === e.target));
   $('car-fuel').hidden = t !== 'fuel'; $('car-history').hidden = t !== 'history';
 });
+
+/* ---------------- food & drink ---------------- */
+let foodKind = 'food';
+function renderFood() {
+  const ws = weekStartOf(refNow()), today = dayKey(refNow());
+  const week = state.food.filter((f) => weekStartOf(f.ts) === ws).sort((a, b) => b.ts - a.ts);
+  $('food-today').textContent = money(sum(week.filter((f) => dayKey(f.ts) === today), (f) => f.amount));
+  $('food-week').textContent = money(sum(week, (f) => f.amount));
+  const list = $('food-list');
+  list.innerHTML = week.length ? '' : '<div class="empty-list">Nothing logged this week.</div>';
+  week.forEach((f) => {
+    const el = document.createElement('div'); el.className = 'item';
+    el.innerHTML = '<div class="main"><b>' + (f.kind === 'drink' ? 'Drink' : 'Food') + '</b><span>' + DAYNAMES[new Date(f.ts).getDay()] + ' ' + dateOf(f.ts) + ', ' + timeOf(f.ts) + '</span></div><span class="amt">' + money(f.amount) + '</span><button class="del" aria-label="Delete">✕</button>';
+    el.querySelector('.del').onclick = (e) => arm(e.currentTarget, '?', () => { state.food = state.food.filter((x) => x.id !== f.id); save(); renderAll(); });
+    list.appendChild(el);
+  });
+}
+$('food-kind').addEventListener('click', (e) => {
+  const k = e.target.dataset.kind; if (!k) return;
+  foodKind = k; document.querySelectorAll('#food-kind button').forEach((b) => b.classList.toggle('on', b === e.target));
+});
+$('add-food').onclick = () => {
+  const amount = parseMoney($('food-amount').value), err = $('food-err');
+  err.hidden = true;
+  if (!amount) { err.textContent = 'Enter the amount spent.'; err.hidden = false; return; }
+  state.food.push({ id: uid(), ts: Date.now(), amount, kind: foodKind }); save();
+  $('food-amount').value = ''; $('food-amount').blur();
+  renderAll();
+};
 
 /* ---------------- settings ---------------- */
 function renderSettings() {
@@ -482,24 +515,23 @@ $('import-file').onchange = (e) => {
   r.onload = () => {
     let d = null; try { d = normalise(JSON.parse(r.result)); } catch (x) { /* handled below */ }
     if (!d) { $('backup-msg').textContent = 'That file is not a Delivery Tracker backup.'; return; }
-    state = d; save(); weekOffset = 0; fillFuelForm(); renderAll();
+    state = d; save(); weekOffset = 0; renderAll();
     $('backup-msg').textContent = 'Backup restored.';
   };
   r.readAsText(f); e.target.value = '';
 };
-$('reset').onclick = (e) => arm(e.currentTarget, 'TAP AGAIN TO ERASE EVERYTHING', () => { state = blank(); save(); weekOffset = 0; fillFuelForm(); renderAll(); });
+$('reset').onclick = (e) => arm(e.currentTarget, 'TAP AGAIN TO ERASE EVERYTHING', () => { state = blank(); save(); weekOffset = 0; renderAll(); });
 
 /* ---------------- navigation & boot ---------------- */
 function show(name) {
-  ['shift', 'weekly', 'car', 'settings'].forEach((s) => { $('screen-' + s).hidden = s !== name; });
+  ['shift', 'weekly', 'car', 'food', 'settings'].forEach((s) => { $('screen-' + s).hidden = s !== name; });
   document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.screen === name));
   if (name === 'weekly') weekOffset = 0;
   renderAll();
 }
 $('nav').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { play('nav'); show(b.dataset.screen); } });
-function renderAll() { renderShift(); renderWeekly(); renderCar(); renderSettings(); }
+function renderAll() { renderShift(); renderWeekly(); renderCar(); renderFood(); renderSettings(); }
 
-fillFuelForm();
 renderAll();
 setInterval(renderTimer, 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) renderAll(); });
