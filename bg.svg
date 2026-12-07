@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 360" preserveAspectRatio="xMidYMax slice">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3b1a63"/>
+      <stop offset=".38" stop-color="#8a2f8f"/>
+      <stop offset=".66" stop-color="#e2478f"/>
+      <stop offset=".86" stop-color="#ff8a5c"/>
+      <stop offset="1" stop-color="#ffb35c"/>
+    </linearGradient>
+    <linearGradient id="sun" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffe08a"/>
+      <stop offset="1" stop-color="#ff5fa2"/>
+    </linearGradient>
+    <linearGradient id="city" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4a1d5e"/>
+      <stop offset="1" stop-color="#2a1038"/>
+    </linearGradient>
+  </defs>
+  <rect width="400" height="360" fill="url(#sky)"/>
+  <!-- cloud bands -->
+  <g fill="#ff9ac4" opacity=".28">
+    <ellipse cx="300" cy="96" rx="120" ry="7"/>
+    <ellipse cx="110" cy="140" rx="150" ry="6"/>
+    <ellipse cx="330" cy="176" rx="110" ry="5"/>
+    <ellipse cx="70" cy="60" rx="90" ry="5"/>
+  </g>
+  <!-- sun with cut lines -->
+  <g>
+    <circle cx="262" cy="262" r="62" fill="url(#sun)"/>
+    <g fill="#e2478f" opacity=".55">
+      <rect x="196" y="262" width="132" height="3"/>
+      <rect x="196" y="276" width="132" height="4"/>
+      <rect x="196" y="291" width="132" height="5"/>
+      <rect x="196" y="307" width="132" height="6"/>
+    </g>
+  </g>
+  <!-- far skyline -->
+  <g fill="#6a2a7c" opacity=".75">
+    <rect x="150" y="286" width="22" height="74"/><rect x="176" y="270" width="16" height="90"/>
+    <rect x="196" y="296" width="26" height="64"/><rect x="226" y="278" width="18" height="82"/>
+    <rect x="250" y="300" width="30" height="60"/><rect x="286" y="262" width="20" height="98"/>
+    <rect x="310" y="290" width="24" height="70"/><rect x="340" y="276" width="16" height="84"/>
+    <rect x="360" y="298" width="40" height="62"/>
+  </g>
+  <!-- near skyline -->
+  <g fill="url(#city)">
+    <rect x="120" y="312" width="30" height="48"/><rect x="156" y="300" width="20" height="60"/>
+    <rect x="182" y="318" width="34" height="42"/><rect x="222" y="304" width="22" height="56"/>
+    <rect x="252" y="322" width="36" height="38"/><rect x="296" y="230" width="34" height="130"/>
+    <rect x="302" y="222" width="22" height="10"/><rect x="336" y="308" width="28" height="52"/>
+    <rect x="370" y="290" width="30" height="70"/>
+    <rect x="0" y="336" width="400" height="24"/>
+  </g>
+  <g fill="#ffd27a" opacity=".8">
+    <rect x="302" y="246" width="3" height="3"/><rect x="312" y="258" width="3" height="3"/><rect x="320" y="274" width="3" height="3"/>
+    <rect x="304" y="290" width="3" height="3"/><rect x="316" y="302" width="3" height="3"/><rect x="376" y="300" width="3" height="3"/>
+    <rect x="162" y="310" width="3" height="3"/><rect x="228" y="314" width="3" height="3"/><rect x="342" y="318" width="3" height="3"/>
+  </g>
+  <!-- palm -->
+  <g fill="#1d0b2b" stroke="#1d0b2b">
+    <path d="M30 360C34 290 44 220 66 150l10 3C58 222 52 292 52 360z" stroke="none"/>
+    <g fill="none" stroke-width="9" stroke-linecap="round">
+      <path d="M70 150C40 120 6 118-14 134"/>
+      <path d="M70 150C56 104 24 82-8 84"/>
+      <path d="M70 150C76 100 108 72 146 74"/>
+      <path d="M70 150C104 120 144 122 168 144"/>
+      <path d="M70 150C100 150 126 170 136 198"/>
+      <path d="M70 150C44 152 22 172 14 200"/>
+    </g>
+    <g fill="none" stroke-width="3" stroke-linecap="round">
+      <path d="M40 126l-6 16M24 122l-8 14M8 124l-8 12M44 104l-12 10M28 92l-12 8M12 86l-12 6"/>
+      <path d="M96 96l10 12M114 84l8 14M132 78l6 14M104 128l4 16M124 124l2 16M146 130l-2 14"/>
+      <path d="M100 156l-8 12M116 168l-10 10M128 184l-12 8M44 158l6 12M30 170l8 10M20 186l10 8"/>
+    </g>
+  </g>
+</svg>

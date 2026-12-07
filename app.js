@@ -1,0 +1,381 @@
+'use strict';
+/* Delivery Tracker — all data lives in localStorage on this device. Money is stored in pence. */
+
+const VERSION = '1.0.0';
+const KEY = 'deliveryTracker.v1';
+const DAY = 86400000;
+const LEVELS = [
+  { id: 'reserve', name: 'Reserve', short: 'R', frac: 0.04 },
+  { id: 'quarter', name: '¼', short: '¼', frac: 0.25 },
+  { id: 'half', name: '½', short: '½', frac: 0.5 },
+  { id: 'three', name: '¾', short: '¾', frac: 0.75 },
+  { id: 'full', name: 'Full', short: 'F', frac: 1 },
+];
+const DAYNAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const DAYFULL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+const $ = (id) => document.getElementById(id);
+const app = $('app');
+
+/* ---------------- state ---------------- */
+function blank() {
+  return { v: 1, settings: { dailyGoal: 15000, weeklyGoal: 75000, weekStart: 1 }, shifts: [], fuel: [], level: null };
+}
+function normalise(d) {
+  const b = blank();
+  if (!d || typeof d !== 'object' || !Array.isArray(d.shifts) || !Array.isArray(d.fuel)) return null;
+  return {
+    v: 1,
+    settings: Object.assign(b.settings, d.settings || {}),
+    shifts: d.shifts.filter((s) => s && typeof s.start === 'number' && Array.isArray(s.deliveries)),
+    fuel: d.fuel.filter((f) => f && typeof f.ts === 'number' && typeof f.amount === 'number'),
+    level: LEVELS.some((l) => l.id === d.level) ? d.level : null,
+  };
+}
+function load() {
+  try { return normalise(JSON.parse(localStorage.getItem(KEY))) || blank(); } catch (e) { return blank(); }
+}
+let state = load();
+function save() { localStorage.setItem(KEY, JSON.stringify(state)); }
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+/* ---------------- helpers ---------------- */
+function money(p) {
+  const s = (Math.abs(p) / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return (p < 0 ? '-£' : '£') + s;
+}
+function parseMoney(str) {
+  const n = parseFloat(String(str).replace(/[£,\s]/g, ''));
+  return isFinite(n) && n > 0 ? Math.round(n * 100) : 0;
+}
+function dayKey(ts) {
+  const d = new Date(ts);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function weekStartOf(ts) {
+  const d = new Date(ts); d.setHours(0, 0, 0, 0);
+  const back = (d.getDay() - state.settings.weekStart + 7) % 7;
+  d.setDate(d.getDate() - back);
+  return d.getTime();
+}
+function addDays(ts, n) { const d = new Date(ts); d.setDate(d.getDate() + n); return d.getTime(); }
+function duration(ms, live) {
+  const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+  if (h) return h + 'h ' + String(m).padStart(2, '0') + 'm';
+  return live ? m + 'm ' + String(s % 60).padStart(2, '0') + 's' : m + 'm';
+}
+const timeOf = (ts) => new Date(ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+const dateOf = (ts) => new Date(ts).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+const activeShift = () => state.shifts.find((s) => !s.end) || null;
+const shiftTotal = (s) => s.deliveries.reduce((a, d) => a + d.amount, 0);
+const refNow = () => { const a = activeShift(); return a ? a.start : Date.now(); };
+function shiftsOfDay(key) { return state.shifts.filter((s) => dayKey(s.start) === key); }
+function shiftsOfWeek(ws) { return state.shifts.filter((s) => weekStartOf(s.start) === ws); }
+const sum = (arr, f) => arr.reduce((a, x) => a + f(x), 0);
+const weekBanked = (ws) => sum(shiftsOfWeek(ws).filter((s) => s.end), shiftTotal);
+
+/* two-tap confirm for destructive buttons */
+function arm(btn, label, fn) {
+  if (btn.classList.contains('arm')) { btn.classList.remove('arm'); clearTimeout(btn._t); btn.textContent = btn._label; fn(); return; }
+  btn._label = btn.textContent; btn.textContent = label; btn.classList.add('arm');
+  btn._t = setTimeout(() => { btn.classList.remove('arm'); btn.textContent = btn._label; }, 3000);
+}
+
+function setGoal(prefix, panel, value, goal) {
+  const pct = goal > 0 ? value / goal : 0;
+  const over = goal > 0 && value > goal;
+  $(prefix + '-fill').style.width = Math.min(100, pct * 100) + '%';
+  $(prefix + '-text').textContent = over ? 'OVERDRIVE +' + money(value - goal) : money(value) + ' / ' + money(goal);
+  $(prefix + '-pct').textContent = Math.floor(pct * 100) + '%';
+  panel.classList.toggle('over', over);
+}
+
+/* ---------------- shift screen ---------------- */
+let entry = '';
+function renderEntry() {
+  const el = $('entry-text');
+  el.textContent = '£ ' + (entry || '0.00');
+  el.classList.toggle('empty', !entry);
+}
+function pressKey(k) {
+  if (k === '.') { if (entry.includes('.')) return; entry = (entry || '0') + '.'; }
+  else {
+    const [i, f] = entry.split('.');
+    if (f !== undefined) { if (f.length >= 2) return; }
+    else if (i === '0') { entry = ''; }
+    else if (i.length >= 4) return;
+    entry += k;
+  }
+  renderEntry();
+}
+function renderTimer() {
+  const a = activeShift();
+  $('st-time').textContent = a ? duration(Date.now() - a.start, true) : '0m';
+}
+function renderShift() {
+  const a = activeShift();
+  app.classList.toggle('on-shift', !!a);
+  $('shift-title').textContent = a ? 'ON SHIFT' : 'OFF SHIFT';
+  $('shift-title').classList.toggle('live', !!a);
+  $('end-shift').hidden = !a;
+  renderTimer();
+  const today = sum(shiftsOfDay(dayKey(refNow())), shiftTotal);
+  $('st-today').textContent = money(today);
+  $('st-week').textContent = money(weekBanked(weekStartOf(refNow())));
+  $('dg-target').textContent = money(state.settings.dailyGoal);
+  setGoal('dg', $('daily-goal'), today, state.settings.dailyGoal);
+  const last = a && a.deliveries[a.deliveries.length - 1];
+  const u = $('undo-last');
+  u.hidden = !last;
+  if (last) u.innerHTML = 'LAST ' + money(last.amount) + '<u>UNDO</u>';
+  const n = shiftsOfDay(dayKey(Date.now())).length;
+  $('off-hint').textContent = n ? 'Shifts today: ' + n + '. Start another to log more deliveries.' : 'Start a shift to log deliveries.';
+  renderEntry();
+}
+function renderTodayList() {
+  const rows = [];
+  shiftsOfDay(dayKey(refNow())).forEach((s) => s.deliveries.forEach((d) => rows.push({ s, d })));
+  rows.sort((x, y) => y.d.ts - x.d.ts);
+  const list = $('today-list');
+  list.innerHTML = rows.length ? '' : '<div class="empty-list">No deliveries logged today.</div>';
+  rows.forEach(({ s, d }) => {
+    const el = document.createElement('div'); el.className = 'item';
+    el.innerHTML = '<div class="main"><span>' + timeOf(d.ts) + '</span></div><span class="amt">' + money(d.amount) + '</span><button class="del" aria-label="Delete">✕</button>';
+    el.querySelector('.del').onclick = (e) => arm(e.currentTarget, '?', () => {
+      s.deliveries = s.deliveries.filter((x) => x.id !== d.id); save(); renderAll(); renderTodayList();
+    });
+    list.appendChild(el);
+  });
+}
+
+$('keypad').addEventListener('click', (e) => { const k = e.target.dataset.k; if (k) pressKey(k); });
+$('key-back').onclick = () => { entry = entry.slice(0, -1); renderEntry(); };
+$('add-delivery').onclick = () => {
+  const a = activeShift(), amt = parseMoney(entry);
+  if (!a || !amt) return;
+  a.deliveries.push({ id: uid(), ts: Date.now(), amount: amt });
+  entry = ''; save(); renderShift();
+};
+$('undo-last').onclick = () => { const a = activeShift(); if (a && a.deliveries.pop()) { save(); renderShift(); } };
+$('start-shift').onclick = () => {
+  if (activeShift()) return;
+  state.shifts.push({ id: uid(), start: Date.now(), end: null, deliveries: [] });
+  entry = ''; save(); renderAll();
+};
+$('st-today-btn').onclick = () => { renderTodayList(); $('sheet-today').hidden = false; };
+$('sheet-today').addEventListener('click', (e) => { if (e.target.id === 'sheet-today' || 'close' in e.target.dataset) $('sheet-today').hidden = true; });
+
+/* ---------------- end of shift ---------------- */
+let raf = 0;
+$('end-shift').onclick = (e) => arm(e.currentTarget, 'TAP TO CONFIRM', endShift);
+function endShift() {
+  const a = activeShift(); if (!a) return;
+  const ws = weekStartOf(a.start), from = weekBanked(ws), earned = shiftTotal(a), goal = state.settings.weeklyGoal;
+  a.end = Date.now(); save();
+  $('end-time').textContent = duration(a.end - a.start);
+  $('end-count').textContent = a.deliveries.length;
+  $('end-shift-fig').textContent = money(earned);
+  const fig = $('end-week-fig'), panel = $('end-goal');
+  const paint = (v) => {
+    fig.textContent = money(Math.round(v));
+    fig.classList.toggle('over', goal > 0 && v > goal);
+    setGoal('end', panel, Math.round(v), goal);
+  };
+  fig.classList.remove('pop'); paint(from);
+  $('shift-end').hidden = false;
+  renderAll();
+  const dur = earned ? Math.min(2600, 1200 + earned / 6) : 0, t0 = performance.now() + 650;
+  cancelAnimationFrame(raf);
+  const step = (t) => {
+    const k = dur ? Math.min(1, Math.max(0, (t - t0) / dur)) : 1;
+    paint(from + earned * (1 - Math.pow(1 - k, 3)));   // ease-out lerp
+    if (k < 1) raf = requestAnimationFrame(step); else { void fig.offsetWidth; fig.classList.add('pop'); }
+  };
+  raf = requestAnimationFrame(step);
+}
+$('end-done').onclick = () => { cancelAnimationFrame(raf); $('shift-end').hidden = true; renderAll(); };
+
+/* ---------------- weekly ---------------- */
+let weekOffset = 0;
+function renderWeekly() {
+  const cur = weekStartOf(refNow());
+  const ws = weekStartOf(addDays(cur, weekOffset * 7) + DAY / 2);
+  const we = addDays(ws, 6);
+  $('wk-label').textContent = weekOffset === 0 ? 'THIS WEEK' : dateOf(ws).toUpperCase() + ' – ' + dateOf(we).toUpperCase();
+  $('wk-next').disabled = weekOffset >= 0;
+  const shifts = shiftsOfWeek(ws), banked = weekBanked(ws), goal = state.settings.weeklyGoal;
+  const all = sum(shifts, shiftTotal), live = all - banked;
+  $('wk-total').textContent = money(banked);
+  setGoal('wg', $('weekly-goal'), banked, goal);
+  if (live > 0) $('wg-text').textContent += '  ·  +' + money(live) + ' this shift';
+
+  const days = [];
+  for (let i = 0; i < 7; i++) { const ts = addDays(ws, i); days.push({ ts, total: sum(shiftsOfDay(dayKey(ts)).filter((s) => weekStartOf(s.start) === ws), shiftTotal) }); }
+  const dg = state.settings.dailyGoal, max = Math.max(dg, ...days.map((d) => d.total), 1), todayK = dayKey(refNow());
+  $('wk-days').innerHTML = days.map((d) =>
+    '<div class="day' + (dg > 0 && d.total > dg ? ' over' : '') + (dayKey(d.ts) === todayK ? ' today' : '') + '">' +
+    '<em>' + (d.total ? '£' + Math.round(d.total / 100) : '') + '</em>' +
+    '<div class="col"><i style="height:' + (d.total / max * 100) + '%"></i></div>' +
+    '<small>' + DAYNAMES[new Date(d.ts).getDay()].toUpperCase() + '</small></div>').join('');
+
+  const now = Date.now();
+  const ms = sum(shifts, (s) => (s.end || now) - s.start), count = sum(shifts, (s) => s.deliveries.length);
+  const best = days.reduce((a, d) => (d.total > a.total ? d : a), { total: 0 });
+  const dailyOD = sum(days, (d) => (dg > 0 ? Math.max(0, d.total - dg) : 0));
+  const tiles = [
+    ['WEEKLY OVERDRIVE', goal > 0 && banked > goal ? '+' + money(banked - goal) : '—', banked > goal],
+    ['DAILY OVERDRIVE', dailyOD ? '+' + money(dailyOD) : '—', dailyOD > 0],
+    ['TIME ON SHIFT', ms ? duration(ms) : '—'],
+    ['PER HOUR', ms > 60000 && all ? money(Math.round(all / (ms / 3600000))) : '—'],
+    ['DELIVERIES', count || '—'],
+    ['AVG DELIVERY', count ? money(Math.round(all / count)) : '—'],
+    ['BEST DAY', best.total ? DAYNAMES[new Date(best.ts).getDay()] + ' ' + money(best.total) : '—'],
+    ['SHIFTS', shifts.length || '—'],
+  ];
+  $('wk-tiles').innerHTML = tiles.map((t) => '<div class="tile"><small>' + t[0] + '</small><b' + (t[2] ? ' class="od"' : '') + '>' + t[1] + '</b></div>').join('');
+}
+$('wk-prev').onclick = () => { weekOffset--; renderWeekly(); };
+$('wk-next').onclick = () => { if (weekOffset < 0) weekOffset++; renderWeekly(); };
+
+/* ---------------- car / fuel ---------------- */
+// A cycle starts at a refuel logged from Reserve and ends at the next refuel logged from Reserve.
+function fuelCycles() {
+  const entries = state.fuel.slice().sort((a, b) => a.ts - b.ts);
+  const cycles = []; let cur = null;
+  entries.forEach((f) => {
+    if (f.before === 'reserve') { if (cur) cur.end = f.ts; cur = { start: f.ts, end: null, fuel: f.amount, earn: 0 }; cycles.push(cur); }
+    else if (cur) cur.fuel += f.amount;
+  });
+  state.shifts.forEach((s) => s.deliveries.forEach((d) => {
+    const c = cycles.find((c) => d.ts >= c.start && (c.end === null || d.ts < c.end));
+    if (c) c.earn += d.amount;
+  }));
+  cycles.forEach((c) => { c.cp1d = c.earn > 0 ? Math.round(c.fuel / c.earn * 10000) : null; });
+  return cycles;
+}
+function drawGauge(level) {
+  const frac = level ? LEVELS.find((l) => l.id === level).frac : 0;
+  const arc = 'M12 66A48 48 0 0 1 108 66';
+  const a = Math.PI * (1 - frac), nx = 60 + 34 * Math.cos(a), ny = 66 - 34 * Math.sin(a);
+  let ticks = '';
+  for (let i = 0; i <= 4; i++) { const t = Math.PI * (1 - i / 4); ticks += '<line x1="' + (60 + 40 * Math.cos(t)) + '" y1="' + (66 - 40 * Math.sin(t)) + '" x2="' + (60 + 34 * Math.cos(t)) + '" y2="' + (66 - 34 * Math.sin(t)) + '" stroke="#fff" stroke-opacity=".5" stroke-width="1.5"/>'; }
+  $('gauge-svg').innerHTML =
+    '<defs><linearGradient id="gg" x1="0" x2="1"><stop offset="0" stop-color="#ff4d5e"/><stop offset=".35" stop-color="#ff3fa4"/><stop offset="1" stop-color="#ffd9ec"/></linearGradient></defs>' +
+    '<path d="' + arc + '" fill="none" stroke="rgba(255,255,255,.14)" stroke-width="9" stroke-linecap="round"/>' +
+    (level ? '<path d="' + arc + '" fill="none" stroke="url(#gg)" stroke-width="9" stroke-linecap="round" pathLength="100" stroke-dasharray="' + (frac * 100) + ' 100"/>' : '') +
+    ticks +
+    (level ? '<line x1="60" y1="66" x2="' + nx + '" y2="' + ny + '" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/>' : '') +
+    '<circle cx="60" cy="66" r="4" fill="#fff"/>' +
+    '<text x="8" y="73" font-size="9" font-weight="700" fill="#b9a6c4" font-family="sans-serif">R</text><text x="106" y="73" font-size="9" font-weight="700" fill="#b9a6c4" font-family="sans-serif">F</text>';
+  $('gauge-label').textContent = level ? LEVELS.find((l) => l.id === level).name.toUpperCase() : '—';
+}
+const cp = (v) => (v === null || v === undefined ? '—' : money(v));
+function renderCar() {
+  const cycles = fuelCycles(), cur = cycles.length && !cycles[cycles.length - 1].end ? cycles[cycles.length - 1] : null;
+  const done = cycles.filter((c) => c.end), rated = done.filter((c) => c.cp1d !== null);
+  drawGauge(state.level);
+  $('level-pick').innerHTML = LEVELS.map((l) => '<button data-l="' + l.id + '"' + (state.level === l.id ? ' class="on"' : '') + '>' + l.name.toUpperCase() + '</button>').join('');
+  $('cy-earn').textContent = money(cur ? cur.earn : 0);
+  $('cy-fuel').textContent = money(cur ? cur.fuel : 0);
+  $('cy-net').textContent = money(cur ? cur.earn - cur.fuel : 0);
+  $('cy-cp1d').textContent = cp(cur ? cur.cp1d : null);
+  $('cy-hint').textContent = !cur ? 'Log a refuel with Reserve as the before-level to start your first fuel cycle.'
+    : state.level === 'reserve' ? 'At reserve. Log your refuel to close this cycle and fix its CP1D.'
+    : 'Cycle started ' + dateOf(cur.start) + '. CP1D is provisional until your next refuel from Reserve.';
+  $('fs-prev').textContent = cp(done.length ? done[done.length - 1].cp1d : null);
+  const tf = sum(rated, (c) => c.fuel), te = sum(rated, (c) => c.earn);
+  $('fs-avg').textContent = cp(te ? Math.round(tf / te * 10000) : null);
+  $('fs-best').textContent = cp(rated.length ? Math.min(...rated.map((c) => c.cp1d)) : null);
+  $('fs-worst').textContent = cp(rated.length ? Math.max(...rated.map((c) => c.cp1d)) : null);
+  $('fs-total').textContent = money(sum(state.fuel, (f) => f.amount));
+
+  const hc = $('hist-cycles');
+  hc.innerHTML = cycles.length ? '' : '<div class="empty-list">No fuel cycles yet.</div>';
+  cycles.slice().reverse().forEach((c) => {
+    const el = document.createElement('div'); el.className = 'item';
+    el.innerHTML = '<div class="main"><b>' + dateOf(c.start) + ' – ' + (c.end ? dateOf(c.end) : 'now') + '</b><span>Earned ' + money(c.earn) + ' · Fuel ' + money(c.fuel) + ' · After fuel ' + money(c.earn - c.fuel) + '</span></div><span class="amt">' + cp(c.cp1d) + (c.end ? '' : '*') + '</span>';
+    hc.appendChild(el);
+  });
+  const hf = $('hist-fuel');
+  hf.innerHTML = state.fuel.length ? '' : '<div class="empty-list">No refuels logged yet.</div>';
+  const nm = (id) => (LEVELS.find((l) => l.id === id) || { name: '?' }).name;
+  state.fuel.slice().sort((a, b) => b.ts - a.ts).forEach((f) => {
+    const el = document.createElement('div'); el.className = 'item';
+    el.innerHTML = '<div class="main"><b>' + nm(f.before) + ' → ' + nm(f.after) + '</b><span>' + dateOf(f.ts) + ', ' + timeOf(f.ts) + '</span></div><span class="amt">' + money(f.amount) + '</span><button class="del" aria-label="Delete">✕</button>';
+    el.querySelector('.del').onclick = (e) => arm(e.currentTarget, '?', () => { state.fuel = state.fuel.filter((x) => x.id !== f.id); save(); renderCar(); });
+    hf.appendChild(el);
+  });
+}
+function fillFuelForm() {
+  const opts = (sel) => LEVELS.map((l) => '<option value="' + l.id + '"' + (l.id === sel ? ' selected' : '') + '>' + l.name + '</option>').join('');
+  $('fuel-before').innerHTML = opts(state.level && state.level !== 'full' ? state.level : 'reserve');
+  $('fuel-after').innerHTML = opts('full');
+}
+$('add-fuel').onclick = () => {
+  const before = $('fuel-before').value, after = $('fuel-after').value, amount = parseMoney($('fuel-amount').value);
+  const idx = (id) => LEVELS.findIndex((l) => l.id === id), err = $('fuel-err');
+  err.hidden = true;
+  if (!amount) { err.textContent = 'Enter the amount spent.'; err.hidden = false; return; }
+  if (idx(after) <= idx(before)) { err.textContent = 'The level after refuelling must be higher than before.'; err.hidden = false; return; }
+  state.fuel.push({ id: uid(), ts: Date.now(), before, after, amount });
+  state.level = after; save();
+  $('fuel-amount').value = ''; $('fuel-amount').blur();
+  fillFuelForm(); renderCar();
+};
+$('level-pick').addEventListener('click', (e) => { const l = e.target.dataset.l; if (l) { state.level = l; save(); fillFuelForm(); renderCar(); } });
+document.querySelector('.tabs').addEventListener('click', (e) => {
+  const t = e.target.dataset.tab; if (!t) return;
+  document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b === e.target));
+  $('car-fuel').hidden = t !== 'fuel'; $('car-history').hidden = t !== 'history';
+});
+
+/* ---------------- settings ---------------- */
+function renderSettings() {
+  $('set-daily').value = (state.settings.dailyGoal / 100).toFixed(2);
+  $('set-weekly').value = (state.settings.weeklyGoal / 100).toFixed(2);
+  $('set-weekstart').innerHTML = [1, 2, 3, 4, 5, 6, 0].map((d) => '<option value="' + d + '"' + (d === state.settings.weekStart ? ' selected' : '') + '>' + DAYFULL[d] + '</option>').join('');
+  $('version').textContent = 'Delivery Tracker ' + VERSION;
+}
+$('set-daily').onchange = (e) => { state.settings.dailyGoal = parseMoney(e.target.value); save(); renderAll(); };
+$('set-weekly').onchange = (e) => { state.settings.weeklyGoal = parseMoney(e.target.value); save(); renderAll(); };
+$('set-weekstart').onchange = (e) => { state.settings.weekStart = +e.target.value; weekOffset = 0; save(); renderAll(); };
+$('export').onclick = async () => {
+  const name = 'delivery-tracker-' + dayKey(Date.now()) + '.json';
+  const file = new File([JSON.stringify(state, null, 1)], name, { type: 'application/json' });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); $('backup-msg').textContent = 'Backup shared.'; return; }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  $('backup-msg').textContent = 'Backup saved as ' + name + '.';
+};
+$('import').onclick = () => $('import-file').click();
+$('import-file').onchange = (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  const r = new FileReader();
+  r.onload = () => {
+    let d = null; try { d = normalise(JSON.parse(r.result)); } catch (x) { /* handled below */ }
+    if (!d) { $('backup-msg').textContent = 'That file is not a Delivery Tracker backup.'; return; }
+    state = d; save(); weekOffset = 0; fillFuelForm(); renderAll();
+    $('backup-msg').textContent = 'Backup restored.';
+  };
+  r.readAsText(f); e.target.value = '';
+};
+$('reset').onclick = (e) => arm(e.currentTarget, 'TAP AGAIN TO ERASE EVERYTHING', () => { state = blank(); save(); weekOffset = 0; fillFuelForm(); renderAll(); });
+
+/* ---------------- navigation & boot ---------------- */
+function show(name) {
+  ['shift', 'weekly', 'car', 'settings'].forEach((s) => { $('screen-' + s).hidden = s !== name; });
+  document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.screen === name));
+  if (name === 'weekly') weekOffset = 0;
+  renderAll();
+}
+$('nav').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) show(b.dataset.screen); });
+function renderAll() { renderShift(); renderWeekly(); renderCar(); renderSettings(); }
+
+fillFuelForm();
+renderAll();
+setInterval(renderTimer, 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) renderAll(); });
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
