@@ -1,7 +1,7 @@
 'use strict';
 /* Delivery Tracker — all data lives in localStorage on this device. Money is stored in pence. */
 
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const KEY = 'deliveryTracker.v1';
 const DAY = 86400000;
 const LEVELS = [
@@ -114,8 +114,12 @@ function setGoal(prefix, panel, value, goal) {
 
 /* ---------------- sounds ---------------- */
 // Which file plays for each moment. 'key' (keypad tap) and 'count' (count-up tick) have no sound yet.
-const SOUNDS = { add: 'sounds/add.wav', goal: 'sounds/add.wav', total: 'sounds/add.wav' };
-const SOUND_GAIN = 3.5, SOUND_SKIP = 0.04;   // the supplied file is quiet and starts with 40ms of silence
+// gain: volume multiplier; skip: seconds of silence at the start of the file to jump past.
+const ADD_SOUND = { url: 'sounds/add.wav', gain: 3.5, skip: 0.04 };   // quiet file with 40ms of lead-in
+const SOUNDS = {
+  add: ADD_SOUND, goal: ADD_SOUND, total: ADD_SOUND,
+  nav: { url: 'sounds/nav.mp3', gain: 1, skip: 0.22 },                // 0.22s of silence before the click
+};
 let actx = null; const buffers = {};
 function audioInit() {
   const AC = window.AudioContext || window.webkitAudioContext;
@@ -123,19 +127,19 @@ function audioInit() {
   // 'ambient' lets sounds mix with music or sat-nav instead of pausing them, and obeys the silent switch.
   try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch (e) { /* older iOS */ }
   actx = new AC();
-  [...new Set(Object.values(SOUNDS))].forEach((url) => {
+  [...new Set(Object.values(SOUNDS).map((s) => s.url))].forEach((url) => {
     fetch(url).then((r) => r.arrayBuffer()).then((data) => actx.decodeAudioData(data, (b) => { buffers[url] = b; }, () => {})).catch(() => {});
   });
 }
 function audioWake() { audioInit(); if (actx && actx.state !== 'running') actx.resume().catch(() => {}); }
 function play(name) {
-  const b = buffers[SOUNDS[name]];
+  const cfg = SOUNDS[name], b = cfg && buffers[cfg.url];
   if (!state.settings.sound || !actx || !b) return;
   audioWake();
   const src = actx.createBufferSource(), gain = actx.createGain();
-  src.buffer = b; gain.gain.value = SOUND_GAIN;
+  src.buffer = b; gain.gain.value = cfg.gain;
   src.connect(gain); gain.connect(actx.destination);
-  src.start(0, SOUND_SKIP);
+  src.start(0, cfg.skip);
 }
 document.addEventListener('pointerdown', audioInit, { once: true });
 document.addEventListener('click', audioWake, true);
@@ -492,7 +496,7 @@ function show(name) {
   if (name === 'weekly') weekOffset = 0;
   renderAll();
 }
-$('nav').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) show(b.dataset.screen); });
+$('nav').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { play('nav'); show(b.dataset.screen); } });
 function renderAll() { renderShift(); renderWeekly(); renderCar(); renderSettings(); }
 
 fillFuelForm();
