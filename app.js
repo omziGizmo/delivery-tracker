@@ -1,7 +1,7 @@
 'use strict';
 /* Delivery Tracker — all data lives in localStorage on this device. Money is stored in pence. */
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const KEY = 'deliveryTracker.v1';
 const DAY = 86400000;
 const LEVELS = [
@@ -18,15 +18,18 @@ const $ = (id) => document.getElementById(id);
 const app = $('app');
 
 /* ---------------- state ---------------- */
+// Share of the weekly goal per weekday (index 0 = Sunday), whole percentages adding up to 100.
+const evenSplit = () => [15, 15, 14, 14, 14, 14, 14];
+const validSplit = (s) => Array.isArray(s) && s.length === 7 && s.every((n) => Number.isInteger(n) && n >= 0) && s.reduce((a, n) => a + n, 0) === 100;
 function blank() {
-  return { v: 1, settings: { dailyGoal: 15000, weeklyGoal: 75000, weekStart: 1 }, shifts: [], fuel: [], level: null };
+  return { v: 1, settings: { weeklyGoal: 75000, weekStart: 1, split: evenSplit() }, shifts: [], fuel: [], level: null };
 }
 function normalise(d) {
   const b = blank();
   if (!d || typeof d !== 'object' || !Array.isArray(d.shifts) || !Array.isArray(d.fuel)) return null;
   return {
     v: 1,
-    settings: Object.assign(b.settings, d.settings || {}),
+    settings: Object.assign(b.settings, d.settings || {}, { split: validSplit((d.settings || {}).split) ? d.settings.split : evenSplit() }),
     shifts: d.shifts.filter((s) => s && typeof s.start === 'number' && Array.isArray(s.deliveries)),
     fuel: d.fuel.filter((f) => f && typeof f.ts === 'number' && typeof f.amount === 'number'),
     level: LEVELS.some((l) => l.id === d.level) ? d.level : null,
@@ -72,6 +75,7 @@ const refNow = () => { const a = activeShift(); return a ? a.start : Date.now();
 function shiftsOfDay(key) { return state.shifts.filter((s) => dayKey(s.start) === key); }
 function shiftsOfWeek(ws) { return state.shifts.filter((s) => weekStartOf(s.start) === ws); }
 const sum = (arr, f) => arr.reduce((a, x) => a + f(x), 0);
+const dayGoal = (ts) => Math.round(state.settings.weeklyGoal * state.settings.split[new Date(ts).getDay()] / 100);
 const weekBanked = (ws) => sum(shiftsOfWeek(ws).filter((s) => s.end), shiftTotal);
 
 /* two-tap confirm for destructive buttons */
@@ -82,11 +86,11 @@ function arm(btn, label, fn) {
 }
 
 function setGoal(prefix, panel, value, goal) {
-  const pct = goal > 0 ? value / goal : 0;
-  const over = goal > 0 && value > goal;
+  const pct = goal > 0 ? value / goal : (value > 0 ? 1 : 0);
+  const over = value > goal;
   $(prefix + '-fill').style.width = Math.min(100, pct * 100) + '%';
-  $(prefix + '-text').textContent = over ? 'OVERDRIVE +' + money(value - goal) : money(value) + ' / ' + money(goal);
-  $(prefix + '-pct').textContent = Math.floor(pct * 100) + '%';
+  $(prefix + '-text').textContent = over ? 'OVERDRIVE +' + money(value - goal) : goal > 0 ? money(value) + ' / ' + money(goal) : 'NO GOAL SET';
+  $(prefix + '-pct').textContent = goal > 0 ? Math.floor(pct * 100) + '%' : '';
   panel.classList.toggle('over', over);
 }
 
@@ -122,8 +126,9 @@ function renderShift() {
   const today = sum(shiftsOfDay(dayKey(refNow())), shiftTotal);
   $('st-today').textContent = money(today);
   $('st-week').textContent = money(weekBanked(weekStartOf(refNow())));
-  $('dg-target').textContent = money(state.settings.dailyGoal);
-  setGoal('dg', $('daily-goal'), today, state.settings.dailyGoal);
+  const dg = dayGoal(refNow());
+  $('dg-target').textContent = dg ? money(dg) : 'DAY OFF';
+  setGoal('dg', $('daily-goal'), today, dg);
   const last = a && a.deliveries[a.deliveries.length - 1];
   const u = $('undo-last');
   u.hidden = !last;
@@ -212,18 +217,18 @@ function renderWeekly() {
   if (live > 0) $('wg-text').textContent += '  ·  +' + money(live) + ' this shift';
 
   const days = [];
-  for (let i = 0; i < 7; i++) { const ts = addDays(ws, i); days.push({ ts, total: sum(shiftsOfDay(dayKey(ts)).filter((s) => weekStartOf(s.start) === ws), shiftTotal) }); }
-  const dg = state.settings.dailyGoal, max = Math.max(dg, ...days.map((d) => d.total), 1), todayK = dayKey(refNow());
+  for (let i = 0; i < 7; i++) { const ts = addDays(ws, i); days.push({ ts, goal: dayGoal(ts), total: sum(shiftsOfDay(dayKey(ts)).filter((s) => weekStartOf(s.start) === ws), shiftTotal) }); }
+  const max = Math.max(...days.map((d) => Math.max(d.total, d.goal)), 1), todayK = dayKey(refNow());
   $('wk-days').innerHTML = days.map((d) =>
-    '<div class="day' + (dg > 0 && d.total > dg ? ' over' : '') + (dayKey(d.ts) === todayK ? ' today' : '') + '">' +
+    '<div class="day' + (d.total > d.goal ? ' over' : '') + (dayKey(d.ts) === todayK ? ' today' : '') + '">' +
     '<em>' + (d.total ? '£' + Math.round(d.total / 100) : '') + '</em>' +
-    '<div class="col"><i style="height:' + (d.total / max * 100) + '%"></i></div>' +
+    '<div class="col"><i style="height:' + (d.total / max * 100) + '%"></i>' + (d.goal ? '<u style="bottom:' + (d.goal / max * 100) + '%"></u>' : '') + '</div>' +
     '<small>' + DAYNAMES[new Date(d.ts).getDay()].toUpperCase() + '</small></div>').join('');
 
   const now = Date.now();
   const ms = sum(shifts, (s) => (s.end || now) - s.start), count = sum(shifts, (s) => s.deliveries.length);
   const best = days.reduce((a, d) => (d.total > a.total ? d : a), { total: 0 });
-  const dailyOD = sum(days, (d) => (dg > 0 ? Math.max(0, d.total - dg) : 0));
+  const dailyOD = sum(days, (d) => Math.max(0, d.total - d.goal));
   const tiles = [
     ['WEEKLY OVERDRIVE', goal > 0 && banked > goal ? '+' + money(banked - goal) : '—', banked > goal],
     ['DAILY OVERDRIVE', dailyOD ? '+' + money(dailyOD) : '—', dailyOD > 0],
@@ -333,13 +338,53 @@ document.querySelector('.tabs').addEventListener('click', (e) => {
 
 /* ---------------- settings ---------------- */
 function renderSettings() {
-  $('set-daily').value = (state.settings.dailyGoal / 100).toFixed(2);
   $('set-weekly').value = (state.settings.weeklyGoal / 100).toFixed(2);
   $('set-weekstart').innerHTML = [1, 2, 3, 4, 5, 6, 0].map((d) => '<option value="' + d + '"' + (d === state.settings.weekStart ? ' selected' : '') + '>' + DAYFULL[d] + '</option>').join('');
+  renderSplit();
   $('version').textContent = 'Delivery Tracker ' + VERSION;
   if (!$('backup-msg').textContent) $('backup-msg').textContent = backupAge();
 }
-$('set-daily').onchange = (e) => { state.settings.dailyGoal = parseMoney(e.target.value); save(); renderAll(); };
+
+/* daily split: one slider per day, always adding up to 100% of the weekly goal */
+const pins = new Set();
+function setSplit(d, v) {
+  const sp = state.settings.split, idx = [0, 1, 2, 3, 4, 5, 6];
+  const free = idx.filter((i) => i !== d && !pins.has(i));
+  const locked = sum(idx.filter((i) => i !== d && pins.has(i)), (i) => sp[i]);
+  v = free.length ? Math.max(0, Math.min(100 - locked, v)) : 100 - locked;
+  const rest = 100 - locked - v, base = sum(free, (i) => sp[i]);
+  const raw = free.map((i) => (base ? sp[i] / base * rest : rest / free.length));
+  const fl = raw.map(Math.floor);
+  let left = rest - sum(fl, (n) => n);
+  raw.map((r, k) => [r - fl[k], k]).sort((a, b) => b[0] - a[0]).forEach(([, k]) => { if (left > 0) { fl[k]++; left--; } });
+  free.forEach((i, k) => { sp[i] = fl[k]; });
+  sp[d] = v; pins.add(d);
+}
+function updateSplit() {
+  document.querySelectorAll('.split-row').forEach((row) => {
+    const d = +row.dataset.d, p = state.settings.split[d], r = row.querySelector('input');
+    r.value = p; r.style.setProperty('--p', p + '%');
+    row.classList.toggle('off', p === 0);
+    row.querySelector('b').textContent = p + '%';
+    row.querySelector('small').textContent = p ? money(Math.round(state.settings.weeklyGoal * p / 100)) : 'DAY OFF';
+    const pin = row.querySelector('.pin');
+    pin.classList.toggle('on', pins.has(d)); pin.textContent = pins.has(d) ? '🔒' : '🔓';
+  });
+}
+function renderSplit() {
+  const order = [0, 1, 2, 3, 4, 5, 6].map((i) => (i + state.settings.weekStart) % 7);
+  $('split').innerHTML = order.map((d) => '<div class="split-row" data-d="' + d + '"><span class="dn">' + DAYNAMES[d].toUpperCase() + '</span><input type="range" min="0" max="100" step="1" aria-label="' + DAYFULL[d] + ' share"><span class="sv"><b></b><small></small></span><button class="pin" aria-label="Lock ' + DAYFULL[d] + '"></button></div>').join('');
+  updateSplit();
+}
+$('split').addEventListener('input', (e) => { setSplit(+e.target.closest('.split-row').dataset.d, +e.target.value); updateSplit(); });
+$('split').addEventListener('change', () => { save(); renderShift(); renderWeekly(); });
+$('split').addEventListener('click', (e) => {
+  const b = e.target.closest('.pin'); if (!b) return;
+  const d = +b.closest('.split-row').dataset.d;
+  if (pins.has(d)) pins.delete(d); else pins.add(d);
+  updateSplit();
+});
+$('split-even').onclick = () => { state.settings.split = evenSplit(); pins.clear(); save(); renderAll(); };
 $('set-weekly').onchange = (e) => { state.settings.weeklyGoal = parseMoney(e.target.value); save(); renderAll(); };
 $('set-weekstart').onchange = (e) => { state.settings.weekStart = +e.target.value; weekOffset = 0; save(); renderAll(); };
 const BK = 'deliveryTracker.lastBackup';
