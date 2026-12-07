@@ -162,6 +162,7 @@
     <header class="head"><h1 class="banner">CAR</h1></header>
     <div class="tabs">
       <button class="on" data-tab="fuel">FUEL</button>
+      <button data-tab="maint">MAINTENANCE</button>
       <button data-tab="history">HISTORY</button>
     </div>
     <div class="scroll" id="car-fuel">
@@ -205,6 +206,28 @@
           <div class="tile wide"><small>TOTAL SPENT ON FUEL</small><b id="fs-total">£0.00</b></div>
         </div>
       </div>
+    </div>
+    <div class="scroll" id="car-maint" hidden>
+      <div class="panel">
+        <h2>ADD COST</h2>
+        <div class="fuelform one">
+          <label>WHAT WAS IT FOR
+            <span class="money"><input id="maint-note" maxlength="30" placeholder="e.g. Tyres, MOT, oil" autocomplete="off"></span>
+          </label>
+        </div>
+        <div class="fuelform">
+          <label>AMOUNT SPENT
+            <span class="money"><em>£</em><input id="maint-amount" inputmode="decimal" placeholder="0.00" autocomplete="off"></span>
+          </label>
+          <button class="btn-pink" id="add-maint">ADD</button>
+        </div>
+        <p class="hint err" id="maint-err" hidden></p>
+      </div>
+      <div class="tiles">
+        <div class="tile"><small>THIS MONTH</small><b id="maint-month">£0.00</b></div>
+        <div class="tile"><small>ALL TIME</small><b id="maint-total">£0.00</b></div>
+      </div>
+      <div class="panel"><h2>ALL COSTS</h2><div class="list" id="maint-list"></div></div>
     </div>
     <div class="scroll" id="car-history" hidden>
       <div class="panel"><h2>TANKS</h2><div class="list" id="hist-cycles"></div></div>

@@ -1,7 +1,7 @@
 'use strict';
 /* Delivery Tracker — all data lives in localStorage on this device. Money is stored in pence. */
 
-const VERSION = '1.7.0';
+const VERSION = '1.8.0';
 const KEY = 'deliveryTracker.v1';
 const DAY = 86400000;
 // Gauge positions used by versions before 1.6, kept so old saved data still loads.
@@ -38,7 +38,7 @@ function fixSettings(s) {
   return s;
 }
 function blank() {
-  return { v: 1, settings: { weeklyGoal: 75000, weekStart: 1, sound: true, dayGoals: distribute(750, WEEK7) }, shifts: [], fuel: [], food: [], level: 1 };
+  return { v: 1, settings: { weeklyGoal: 75000, weekStart: 1, sound: true, dayGoals: distribute(750, WEEK7) }, shifts: [], fuel: [], food: [], maint: [], level: 1 };
 }
 function normalise(d) {
   const b = blank();
@@ -49,6 +49,7 @@ function normalise(d) {
     shifts: d.shifts.filter((s) => s && typeof s.start === 'number' && Array.isArray(s.deliveries)),
     fuel: d.fuel.filter((f) => f && typeof f.ts === 'number' && typeof f.amount === 'number').map((f) => ({ id: f.id || uid(), ts: f.ts, amount: f.amount, before: frac01(f.before, 0.05) })),
     food: (Array.isArray(d.food) ? d.food : []).filter((f) => f && typeof f.ts === 'number' && typeof f.amount === 'number'),
+    maint: (Array.isArray(d.maint) ? d.maint : []).filter((f) => f && typeof f.ts === 'number' && typeof f.amount === 'number'),
     level: frac01(d.level, 1),
   };
 }
@@ -412,8 +413,33 @@ $('level').addEventListener('change', () => { save(); renderWeekly(); });
 document.querySelector('.tabs').addEventListener('click', (e) => {
   const t = e.target.dataset.tab; if (!t) return;
   document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b === e.target));
-  $('car-fuel').hidden = t !== 'fuel'; $('car-history').hidden = t !== 'history';
+  ['fuel', 'maint', 'history'].forEach((n) => { $('car-' + n).hidden = n !== t; });
 });
+
+/* ---------------- car maintenance ---------------- */
+const esc = (t) => String(t).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+function renderMaint() {
+  const all = state.maint.slice().sort((a, b) => b.ts - a.ts), now = new Date();
+  const sameMonth = (ts) => { const d = new Date(ts); return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth(); };
+  $('maint-month').textContent = money(sum(all.filter((m) => sameMonth(m.ts)), (m) => m.amount));
+  $('maint-total').textContent = money(sum(all, (m) => m.amount));
+  const list = $('maint-list');
+  list.innerHTML = all.length ? '' : '<div class="empty-list">No maintenance costs logged yet.</div>';
+  all.forEach((m) => {
+    const el = document.createElement('div'); el.className = 'item';
+    el.innerHTML = '<div class="main"><b>' + esc(m.note || 'Maintenance') + '</b><span>' + new Date(m.ts).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) + '</span></div><span class="amt">' + money(m.amount) + '</span><button class="del" aria-label="Delete">✕</button>';
+    el.querySelector('.del').onclick = (e) => arm(e.currentTarget, '?', () => { state.maint = state.maint.filter((x) => x.id !== m.id); save(); renderMaint(); });
+    list.appendChild(el);
+  });
+}
+$('add-maint').onclick = () => {
+  const amount = parseMoney($('maint-amount').value), err = $('maint-err');
+  err.hidden = true;
+  if (!amount) { err.textContent = 'Enter the amount spent.'; err.hidden = false; return; }
+  state.maint.push({ id: uid(), ts: Date.now(), amount, note: $('maint-note').value.trim().slice(0, 30) }); save(); play('confirm');
+  $('maint-amount').value = ''; $('maint-note').value = ''; $('maint-amount').blur();
+  renderMaint();
+};
 
 /* ---------------- food & drink ---------------- */
 let foodKind = 'food';
@@ -553,7 +579,7 @@ function show(name) {
   renderAll();
 }
 $('nav').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { play('nav'); show(b.dataset.screen); } });
-function renderAll() { renderShift(); renderWeekly(); renderCar(); renderFood(); renderSettings(); }
+function renderAll() { renderShift(); renderWeekly(); renderCar(); renderMaint(); renderFood(); renderSettings(); }
 
 renderAll();
 setInterval(renderTimer, 1000);
