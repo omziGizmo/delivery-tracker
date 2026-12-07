@@ -1,7 +1,7 @@
 'use strict';
 /* Delivery Tracker — all data lives in localStorage on this device. Money is stored in pence. */
 
-const VERSION = '1.8.0';
+const VERSION = '1.9.0';
 const KEY = 'deliveryTracker.v1';
 const DAY = 86400000;
 // Gauge positions used by versions before 1.6, kept so old saved data still loads.
@@ -25,30 +25,37 @@ function distribute(total, weights, unit) {
   raw.map((r, k) => [r - out[k], k]).sort((x, y) => y[0] - x[0]).forEach(([, k]) => { if (left > 0) { out[k]++; left--; } });
   return out;
 }
-const WEEK7 = [1, 1, 1, 1, 1, 1, 1];
+// Standard split of the weekly goal (index 0 = Sunday): weekdays 1 share, Friday and Saturday 3, Sunday 2.
+// £600 a week gives 50 50 50 50 150 150 100 (Mon to Sun); £1,200 doubles each day.
+const DAY_WEIGHTS = [2, 1, 1, 1, 1, 3, 3], DEFAULT_WEEK = 600;
+const defaultDays = (W) => distribute(W, DAY_WEIGHTS, 5);
 const nums7 = (s) => Array.isArray(s) && s.length === 7 && s.every((n) => Number.isFinite(n) && n >= 0);
 function fixSettings(s) {
+  // one-off: move data saved before 1.9 onto the new £600 default and its standard split
+  if (s.defaultsV !== 2) { s.weeklyGoal = DEFAULT_WEEK * 100; s.dayGoals = defaultDays(DEFAULT_WEEK); s.defaultsV = 2; delete s.split; }
   s.weeklyGoal = Math.max(0, Math.round((+s.weeklyGoal || 0) / 100)) * 100;
   const W = s.weeklyGoal / 100;
   const ok = nums7(s.dayGoals) && s.dayGoals.every(Number.isInteger) && s.dayGoals.reduce((a, n) => a + n, 0) === W;
   if (nums7(s.split)) s.dayGoals = distribute(W, s.split);   // older versions stored percentages in `split`
-  else if (!ok) s.dayGoals = distribute(W, WEEK7);
+  else if (!ok) s.dayGoals = defaultDays(W);
   delete s.split; delete s.dailyGoal;
   s.sound = s.sound !== false;
   return s;
 }
 function blank() {
-  return { v: 1, settings: { weeklyGoal: 75000, weekStart: 1, sound: true, dayGoals: distribute(750, WEEK7) }, shifts: [], fuel: [], food: [], maint: [], level: 1 };
+  return { v: 1, settings: { weeklyGoal: DEFAULT_WEEK * 100, weekStart: 1, sound: true, defaultsV: 2, dayGoals: defaultDays(DEFAULT_WEEK) }, shifts: [], fuel: [], food: [], maint: [], personal: [], level: 1 };
 }
 function normalise(d) {
   const b = blank();
   if (!d || typeof d !== 'object' || !Array.isArray(d.shifts) || !Array.isArray(d.fuel)) return null;
   return {
     v: 1,
-    settings: fixSettings(Object.assign(b.settings, d.settings || {})),
+    // defaultsV must come from the saved data itself, not from the blank template, or the one-off migration is skipped
+    settings: fixSettings(Object.assign(b.settings, d.settings || {}, { defaultsV: (d.settings || {}).defaultsV })),
     shifts: d.shifts.filter((s) => s && typeof s.start === 'number' && Array.isArray(s.deliveries)),
     fuel: d.fuel.filter((f) => f && typeof f.ts === 'number' && typeof f.amount === 'number').map((f) => ({ id: f.id || uid(), ts: f.ts, amount: f.amount, before: frac01(f.before, 0.05) })),
     food: (Array.isArray(d.food) ? d.food : []).filter((f) => f && typeof f.ts === 'number' && typeof f.amount === 'number'),
+    personal: (Array.isArray(d.personal) ? d.personal : []).filter((f) => f && typeof f.ts === 'number' && typeof f.amount === 'number'),
     maint: (Array.isArray(d.maint) ? d.maint : []).filter((f) => f && typeof f.ts === 'number' && typeof f.amount === 'number'),
     level: frac01(d.level, 1),
   };
@@ -314,9 +321,11 @@ function renderWeekly() {
   ];
   const ids = new Set(); shifts.forEach((s) => s.deliveries.forEach((d) => ids.add(d.id)));
   const fuelUsed = fuelUsedFor(ids), food = sum(state.food.filter((f) => weekStartOf(f.ts) === ws), (f) => f.amount);
+  const inWeek = (list) => sum(list.filter((f) => weekStartOf(f.ts) === ws), (f) => f.amount), maint = inWeek(state.maint), pers = inWeek(state.personal);
   const costRow = (icon, label, value, cls) => '<div><svg class="ic"><use href="#i-' + icon + '"/></svg><span>' + label + '</span><b' + (cls ? ' class="' + cls + '"' : '') + '>' + value + '</b></div>';
   $('wk-costs').innerHTML = costRow('scooter', 'EARNED', money(all)) + costRow('pump', 'FUEL USED (EST.)', fuelUsed ? '-' + money(fuelUsed) : '—') +
-    costRow('food', 'FOOD & DRINK', food ? '-' + money(food) : '—') + costRow('cash', 'KEPT', money(all - fuelUsed - food), 'boxed');
+    costRow('food', 'FOOD & DRINK', food ? '-' + money(food) : '—') + costRow('car', 'CAR MAINTENANCE', maint ? '-' + money(maint) : '—') +
+    costRow('cash', 'PERSONAL', pers ? '-' + money(pers) : '—') + costRow('bars', 'KEPT', money(all - fuelUsed - food - maint - pers), 'boxed');
   $('wk-tiles').innerHTML = tiles.map((t) => '<div class="tile"><small>' + t[0] + '</small><b' + (t[2] ? ' class="od"' : '') + '>' + t[1] + '</b></div>').join('');
 }
 $('wk-prev').onclick = () => { weekOffset--; renderWeekly(); };
@@ -410,36 +419,48 @@ $('add-fuel').onclick = () => {
 };
 $('level').addEventListener('input', (e) => { state.level = +e.target.value / 100; renderCar(); });
 $('level').addEventListener('change', () => { save(); renderWeekly(); });
-document.querySelector('.tabs').addEventListener('click', (e) => {
-  const t = e.target.dataset.tab; if (!t) return;
-  document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b === e.target));
-  ['fuel', 'maint', 'history'].forEach((n) => { $('car-' + n).hidden = n !== t; });
-});
 
-/* ---------------- car maintenance ---------------- */
+/* ---------------- expenses: car maintenance and personal ---------------- */
 const esc = (t) => String(t).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
-function renderMaint() {
-  const all = state.maint.slice().sort((a, b) => b.ts - a.ts), now = new Date();
-  const sameMonth = (ts) => { const d = new Date(ts); return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth(); };
-  $('maint-month').textContent = money(sum(all.filter((m) => sameMonth(m.ts)), (m) => m.amount));
-  $('maint-total').textContent = money(sum(all, (m) => m.amount));
-  const list = $('maint-list');
-  list.innerHTML = all.length ? '' : '<div class="empty-list">No maintenance costs logged yet.</div>';
-  all.forEach((m) => {
-    const el = document.createElement('div'); el.className = 'item';
-    el.innerHTML = '<div class="main"><b>' + esc(m.note || 'Maintenance') + '</b><span>' + new Date(m.ts).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) + '</span></div><span class="amt">' + money(m.amount) + '</span><button class="del" aria-label="Delete">✕</button>';
-    el.querySelector('.del').onclick = (e) => arm(e.currentTarget, '?', () => { state.maint = state.maint.filter((x) => x.id !== m.id); save(); renderMaint(); });
-    list.appendChild(el);
+const sameMonth = (ts) => { const d = new Date(ts), n = new Date(refNow()); return d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth(); };
+const sameWeek = (ts) => weekStartOf(ts) === weekStartOf(refNow());
+// A simple list of described costs. `key` is where it lives in the saved data; `pfx` is the id prefix of its controls.
+function ledger(key, pfx, fallback, tiles) {
+  const render = () => {
+    const all = state[key].slice().sort((a, b) => b.ts - a.ts);
+    ['a', 'b'].forEach((t, i) => { $(pfx + '-' + t).textContent = money(sum(all.filter((m) => tiles[i](m.ts)), (m) => m.amount)); });
+    const list = $(pfx + '-list');
+    list.innerHTML = all.length ? '' : '<div class="empty-list">Nothing logged yet.</div>';
+    all.forEach((m) => {
+      const el = document.createElement('div'); el.className = 'item';
+      el.innerHTML = '<div class="main"><b>' + esc(m.note || fallback) + '</b><span>' + new Date(m.ts).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) + '</span></div><span class="amt">' + money(m.amount) + '</span><button class="del" aria-label="Delete">✕</button>';
+      el.querySelector('.del').onclick = (e) => arm(e.currentTarget, '?', () => { state[key] = state[key].filter((x) => x.id !== m.id); save(); renderAll(); });
+      list.appendChild(el);
+    });
+  };
+  $('add-' + pfx).onclick = () => {
+    const amount = parseMoney($(pfx + '-amount').value), err = $(pfx + '-err');
+    err.hidden = true;
+    if (!amount) { err.textContent = 'Enter the amount spent.'; err.hidden = false; return; }
+    state[key].push({ id: uid(), ts: Date.now(), amount, note: $(pfx + '-note').value.trim().slice(0, 30) }); save(); play('confirm');
+    $(pfx + '-amount').value = ''; $(pfx + '-note').value = ''; $(pfx + '-amount').blur();
+    renderAll();
+  };
+  return render;
+}
+const renderMaint = ledger('maint', 'maint', 'Car maintenance', [sameMonth, () => true]);
+const renderPersonal = ledger('personal', 'pers', 'Personal', [sameWeek, sameMonth]);
+// Sub-tabs: buttons in #<id> switch between panes named <prefix>-<tab>.
+function tabs(id, prefix, names) {
+  $(id).addEventListener('click', (e) => {
+    const t = e.target.dataset.tab; if (!t) return;
+    play('nav');
+    $(id).querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === e.target));
+    names.forEach((n) => { $(prefix + '-' + n).hidden = n !== t; });
   });
 }
-$('add-maint').onclick = () => {
-  const amount = parseMoney($('maint-amount').value), err = $('maint-err');
-  err.hidden = true;
-  if (!amount) { err.textContent = 'Enter the amount spent.'; err.hidden = false; return; }
-  state.maint.push({ id: uid(), ts: Date.now(), amount, note: $('maint-note').value.trim().slice(0, 30) }); save(); play('confirm');
-  $('maint-amount').value = ''; $('maint-note').value = ''; $('maint-amount').blur();
-  renderMaint();
-};
+tabs('car-tabs', 'car', ['fuel', 'history']);
+tabs('exp-tabs', 'exp', ['food', 'maint', 'pers']);
 
 /* ---------------- food & drink ---------------- */
 let foodKind = 'food';
@@ -521,11 +542,11 @@ $('split').addEventListener('click', (e) => {
   if (pins.has(d)) pins.delete(d); else pins.add(d);
   updateSplit();
 });
-$('split-even').onclick = () => { state.settings.dayGoals = distribute(state.settings.weeklyGoal / 100, WEEK7, STEP); pins.clear(); save(); renderAll(); };
+$('split-even').onclick = () => { state.settings.dayGoals = defaultDays(state.settings.weeklyGoal / 100); pins.clear(); save(); renderAll(); };
 $('set-weekly').onchange = (e) => {
-  // whole pounds only; the days keep their proportions when the weekly goal changes
+  // whole pounds only; changing the weekly goal resets the days to the standard split
   const W = Math.round(parseMoney(e.target.value) / 100);
-  state.settings.dayGoals = distribute(W, state.settings.dayGoals); state.settings.weeklyGoal = W * 100;
+  state.settings.dayGoals = defaultDays(W); state.settings.weeklyGoal = W * 100;
   pins.clear(); save(); renderAll();
 };
 $('set-sound').onchange = (e) => { state.settings.sound = e.target.value === 'on'; save(); play('add'); };
@@ -573,15 +594,16 @@ $('reset').onclick = (e) => arm(e.currentTarget, 'TAP AGAIN TO ERASE EVERYTHING'
 
 /* ---------------- navigation & boot ---------------- */
 function show(name) {
-  ['shift', 'weekly', 'car', 'food', 'settings'].forEach((s) => { $('screen-' + s).hidden = s !== name; });
+  ['shift', 'weekly', 'car', 'expenses', 'settings'].forEach((s) => { $('screen-' + s).hidden = s !== name; });
   document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.screen === name));
   if (name === 'weekly') weekOffset = 0;
   renderAll();
 }
 $('nav').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { play('nav'); show(b.dataset.screen); } });
-function renderAll() { renderShift(); renderWeekly(); renderCar(); renderMaint(); renderFood(); renderSettings(); }
+function renderAll() { renderShift(); renderWeekly(); renderCar(); renderMaint(); renderPersonal(); renderFood(); renderSettings(); }
 
 renderAll();
+save();   // keeps any one-off settings migration
 setInterval(renderTimer, 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) renderAll(); });
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});

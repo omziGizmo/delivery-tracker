@@ -160,9 +160,8 @@
   <!-- ============ CAR ============ -->
   <section class="screen" id="screen-car" hidden>
     <header class="head"><h1 class="banner">CAR</h1></header>
-    <div class="tabs">
+    <div class="tabs" id="car-tabs">
       <button class="on" data-tab="fuel">FUEL</button>
-      <button data-tab="maint">MAINTENANCE</button>
       <button data-tab="history">HISTORY</button>
     </div>
     <div class="scroll" id="car-fuel">
@@ -207,40 +206,23 @@
         </div>
       </div>
     </div>
-    <div class="scroll" id="car-maint" hidden>
-      <div class="panel">
-        <h2>ADD COST</h2>
-        <div class="fuelform one">
-          <label>WHAT WAS IT FOR
-            <span class="money"><input id="maint-note" maxlength="30" placeholder="e.g. Tyres, MOT, oil" autocomplete="off"></span>
-          </label>
-        </div>
-        <div class="fuelform">
-          <label>AMOUNT SPENT
-            <span class="money"><em>£</em><input id="maint-amount" inputmode="decimal" placeholder="0.00" autocomplete="off"></span>
-          </label>
-          <button class="btn-pink" id="add-maint">ADD</button>
-        </div>
-        <p class="hint err" id="maint-err" hidden></p>
-      </div>
-      <div class="tiles">
-        <div class="tile"><small>THIS MONTH</small><b id="maint-month">£0.00</b></div>
-        <div class="tile"><small>ALL TIME</small><b id="maint-total">£0.00</b></div>
-      </div>
-      <div class="panel"><h2>ALL COSTS</h2><div class="list" id="maint-list"></div></div>
-    </div>
     <div class="scroll" id="car-history" hidden>
       <div class="panel"><h2>TANKS</h2><div class="list" id="hist-cycles"></div></div>
       <div class="panel"><h2>FILL-UPS</h2><div class="list" id="hist-fuel"></div></div>
     </div>
   </section>
 
-  <!-- ============ FOOD & DRINK ============ -->
-  <section class="screen" id="screen-food" hidden>
-    <header class="head"><h1 class="banner">FOOD &amp; DRINK</h1></header>
-    <div class="scroll">
+  <!-- ============ EXPENSES ============ -->
+  <section class="screen" id="screen-expenses" hidden>
+    <header class="head"><h1 class="banner">EXPENSES</h1></header>
+    <div class="tabs" id="exp-tabs">
+      <button class="on" data-tab="food">FOOD</button>
+      <button data-tab="maint">CAR</button>
+      <button data-tab="pers">PERSONAL</button>
+    </div>
+    <div class="scroll" id="exp-food">
       <div class="panel">
-        <h2>ADD SPEND</h2>
+        <h2>ADD FOOD OR DRINK</h2>
         <div class="levelpick seg" id="food-kind">
           <button data-kind="food" class="on">FOOD</button>
           <button data-kind="drink">DRINK</button>
@@ -259,6 +241,50 @@
       </div>
       <div class="panel"><h2>THIS WEEK</h2><div class="list" id="food-list"></div></div>
     </div>
+    <div class="scroll" id="exp-maint" hidden>
+      <div class="panel">
+        <h2>ADD COST</h2>
+        <div class="fuelform one">
+          <label>WHAT WAS IT FOR
+            <span class="money"><input id="maint-note" maxlength="30" placeholder="e.g. Tyres, MOT, oil" autocomplete="off"></span>
+          </label>
+        </div>
+        <div class="fuelform">
+          <label>AMOUNT SPENT
+            <span class="money"><em>£</em><input id="maint-amount" inputmode="decimal" placeholder="0.00" autocomplete="off"></span>
+          </label>
+          <button class="btn-pink" id="add-maint">ADD</button>
+        </div>
+        <p class="hint err" id="maint-err" hidden></p>
+      </div>
+      <div class="tiles">
+        <div class="tile"><small>THIS MONTH</small><b id="maint-a">£0.00</b></div>
+        <div class="tile"><small>ALL TIME</small><b id="maint-b">£0.00</b></div>
+      </div>
+      <div class="panel"><h2>ALL COSTS</h2><div class="list" id="maint-list"></div></div>
+    </div>
+    <div class="scroll" id="exp-pers" hidden>
+      <div class="panel">
+        <h2>ADD COST</h2>
+        <div class="fuelform one">
+          <label>WHAT WAS IT FOR
+            <span class="money"><input id="pers-note" maxlength="30" placeholder="e.g. Haircut" autocomplete="off"></span>
+          </label>
+        </div>
+        <div class="fuelform">
+          <label>AMOUNT SPENT
+            <span class="money"><em>£</em><input id="pers-amount" inputmode="decimal" placeholder="0.00" autocomplete="off"></span>
+          </label>
+          <button class="btn-pink" id="add-pers">ADD</button>
+        </div>
+        <p class="hint err" id="pers-err" hidden></p>
+      </div>
+      <div class="tiles">
+        <div class="tile"><small>THIS WEEK</small><b id="pers-a">£0.00</b></div>
+        <div class="tile"><small>THIS MONTH</small><b id="pers-b">£0.00</b></div>
+      </div>
+      <div class="panel"><h2>ALL COSTS</h2><div class="list" id="pers-list"></div></div>
+    </div>
   </section>
 
   <!-- ============ SETTINGS ============ -->
@@ -272,8 +298,8 @@
         <div class="setrow"><span>Sounds</span><select id="set-sound"><option value="on">On</option><option value="off">Off</option></select></div>
       </div>
       <div class="panel">
-        <div class="row"><h2>DAILY GOALS</h2><button class="btn-ghost" id="split-even">EVEN OUT</button></div>
-        <p class="hint">Slide a day, or tap its amount to type it, to set that day's goal. A day you set is locked and the other days share what is left of the weekly goal. Tap a lock to release it. £0 is a day off.</p>
+        <div class="row"><h2>DAILY GOALS</h2><button class="btn-ghost" id="split-even">DEFAULT</button></div>
+        <p class="hint">Slide a day, or tap its amount to type it, to set that day's goal. A day you set is locked and the other days share what is left of the weekly goal. Tap a lock to release it. £0 is a day off. Default, or changing the weekly goal, resets the days to the standard split: Friday and Saturday three times a weekday, Sunday twice.</p>
         <div id="split"></div>
       </div>
       <div class="panel">
@@ -299,7 +325,7 @@
     <button data-screen="shift" class="on"><svg><use href="#i-scooter"/></svg>SHIFT</button>
     <button data-screen="weekly"><svg><use href="#i-calendar"/></svg>WEEKLY</button>
     <button data-screen="car"><svg><use href="#i-car"/></svg>CAR</button>
-    <button data-screen="food"><svg><use href="#i-food"/></svg>FOOD</button>
+    <button data-screen="expenses"><svg><use href="#i-cash"/></svg>EXPENSES</button>
     <button data-screen="settings"><svg><use href="#i-gear"/></svg>SETTINGS</button>
   </nav>
 
