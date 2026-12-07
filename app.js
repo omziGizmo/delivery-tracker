@@ -1,7 +1,7 @@
 'use strict';
 /* Delivery Tracker — all data lives in localStorage on this device. Money is stored in pence. */
 
-const VERSION = '1.10.0';
+const VERSION = '1.11.0';
 const KEY = 'deliveryTracker.v1';
 const DAY = 86400000;
 // Gauge positions used by versions before 1.6, kept so old saved data still loads.
@@ -25,18 +25,49 @@ function distribute(total, weights, unit) {
   raw.map((r, k) => [r - out[k], k]).sort((x, y) => y[0] - x[0]).forEach(([, k]) => { if (left > 0) { out[k]++; left--; } });
   return out;
 }
-// Standard split of the weekly goal (index 0 = Sunday): weekdays 1 share, Friday and Saturday 3, Sunday 2.
-// £600 a week gives 50 50 50 50 150 150 100 (Mon to Sun); £1,200 doubles each day.
-const DAY_WEIGHTS = [2, 1, 1, 1, 1, 3, 3], DEFAULT_WEEK = 600;
-const defaultDays = (W) => distribute(W, DAY_WEIGHTS, 5);
+// No day's goal may exceed DAY_CAP, so the weekly goal tops out at seven capped days.
+const DAY_CAP = 200, WEEK_CAP = DAY_CAP * 7, DEFAULT_WEEK = 600;
+// Standard split of the weekly goal, returned with index 0 = Sunday. Monday to Thursday are always equal.
+//  - Up to £800: weekdays 1 share, Friday and Saturday 3 shares, Sunday 2 (£600 gives 50 50 50 50 150 150 100).
+//  - Above £800 Friday and Saturday sit at the £200 cap and the other five days share the rest equally
+//    (£1,000 gives 120 on Mon-Thu and Sun, 200 on Fri and Sat).
+function defaultDays(W) {
+  W = Math.max(0, Math.min(WEEK_CAP, W));
+  const f5 = (n) => Math.floor(n / 5) * 5;
+  let w, fs, sun;
+  if (W / 12 * 3 <= DAY_CAP) {
+    w = Math.min(f5(W / 4), Math.round(W / 12 / 5) * 5);
+    const rest = W - 4 * w;
+    fs = Math.min(DAY_CAP, f5(rest * 3 / 8)); sun = rest - 2 * fs;
+  } else {
+    fs = DAY_CAP;
+    const rest = W - 2 * fs;
+    w = f5(rest / 5); sun = rest - 4 * w;
+    if (sun > DAY_CAP) { w = Math.ceil((rest - DAY_CAP) / 4); sun = rest - 4 * w; }
+  }
+  return [sun, w, w, w, w, fs, fs];
+}
+// Like distribute, but no share may exceed `cap`; anything over is passed on to the days still under it.
+function distributeCapped(total, weights, unit, cap) {
+  const out = weights.map(() => 0);
+  let idx = weights.map((_, i) => i), left = total;
+  while (idx.length) {
+    const sh = distribute(left, idx.map((i) => weights[i]), unit);
+    const over = idx.filter((i, k) => sh[k] > cap);
+    if (!over.length) { idx.forEach((i, k) => { out[i] = sh[k]; }); break; }
+    over.forEach((i) => { out[i] = cap; left -= cap; });
+    idx = idx.filter((i) => !over.includes(i));
+  }
+  return out;
+}
 const nums7 = (s) => Array.isArray(s) && s.length === 7 && s.every((n) => Number.isFinite(n) && n >= 0);
 function fixSettings(s) {
   // one-off: move data saved before 1.9 onto the new £600 default and its standard split
   if (s.defaultsV !== 2) { s.weeklyGoal = DEFAULT_WEEK * 100; s.dayGoals = defaultDays(DEFAULT_WEEK); s.defaultsV = 2; delete s.split; }
-  s.weeklyGoal = Math.max(0, Math.round((+s.weeklyGoal || 0) / 100)) * 100;
+  s.weeklyGoal = Math.min(WEEK_CAP, Math.max(0, Math.round((+s.weeklyGoal || 0) / 100))) * 100;
   const W = s.weeklyGoal / 100;
-  const ok = nums7(s.dayGoals) && s.dayGoals.every(Number.isInteger) && s.dayGoals.reduce((a, n) => a + n, 0) === W;
-  if (nums7(s.split)) s.dayGoals = distribute(W, s.split);   // older versions stored percentages in `split`
+  const ok = nums7(s.dayGoals) && s.dayGoals.every((n) => Number.isInteger(n) && n <= DAY_CAP) && s.dayGoals.reduce((a, n) => a + n, 0) === W;
+  if (nums7(s.split)) s.dayGoals = distributeCapped(W, s.split, 1, DAY_CAP);   // older versions stored percentages in `split`
   else if (!ok) s.dayGoals = defaultDays(W);
   delete s.split; delete s.dailyGoal;
   s.sound = s.sound !== false;
@@ -533,8 +564,11 @@ function setSplit(d, v) {
   const sp = state.settings.dayGoals, W = state.settings.weeklyGoal / 100, idx = [0, 1, 2, 3, 4, 5, 6];
   const free = idx.filter((i) => i !== d && !pins.has(i));
   const locked = sum(idx.filter((i) => i !== d && pins.has(i)), (i) => sp[i]);
-  v = free.length ? Math.max(0, Math.min(W - locked, Math.round(v) || 0)) : W - locked;
-  const shares = distribute(W - locked - v, free.map((i) => sp[i]), STEP);
+  // this day can go no higher than the cap, and no lower than what the other unlocked days cannot absorb
+  const lo = Math.max(0, W - locked - DAY_CAP * free.length), hi = Math.min(DAY_CAP, W - locked);
+  if (lo > hi) return;
+  v = Math.max(lo, Math.min(hi, Math.round(v) || 0));
+  const shares = distributeCapped(W - locked - v, free.map((i) => sp[i]), STEP, DAY_CAP);
   free.forEach((i, k) => { sp[i] = shares[k]; });
   sp[d] = v; pins.add(d);
 }
@@ -542,7 +576,8 @@ function updateSplit(skip) {
   const W = state.settings.weeklyGoal / 100;
   document.querySelectorAll('.split-row').forEach((row) => {
     const d = +row.dataset.d, v = state.settings.dayGoals[d], r = row.querySelector('input[type=range]'), t = row.querySelector('.money input');
-    r.max = W; r.value = v; r.style.setProperty('--p', (W ? v / W * 100 : 0) + '%');
+    const max = Math.min(W, DAY_CAP);
+    r.max = max; r.value = v; r.style.setProperty('--p', (max ? v / max * 100 : 0) + '%');
     if (t !== skip) t.value = v;
     row.classList.toggle('off', v === 0);
     const pin = row.querySelector('.pin');
@@ -571,7 +606,7 @@ $('split').addEventListener('click', (e) => {
 $('split-even').onclick = () => { state.settings.dayGoals = defaultDays(state.settings.weeklyGoal / 100); pins.clear(); save(); renderAll(); };
 $('set-weekly').onchange = (e) => {
   // whole pounds only; changing the weekly goal resets the days to the standard split
-  const W = Math.round(parseMoney(e.target.value) / 100);
+  const W = Math.min(WEEK_CAP, Math.round(parseMoney(e.target.value) / 100));
   state.settings.dayGoals = defaultDays(W); state.settings.weeklyGoal = W * 100;
   pins.clear(); save(); renderAll();
 };

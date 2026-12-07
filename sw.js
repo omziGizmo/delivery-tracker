@@ -1,5 +1,5 @@
 // Offline support: serve the saved copy straight away, refresh it in the background.
-const CACHE = 'delivery-tracker-v15';
+const CACHE = 'delivery-tracker-v16';
 const FILES = ['./', 'index.html', 'app.css', 'app.js', 'bg.svg', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'sounds/add.wav', 'sounds/nav.mp3', 'sounds/confirm.mp3', 'sounds/end.mp3'];
 
 self.addEventListener('install', (e) => {
